@@ -988,4 +988,12 @@
         renderEventsList();
         renderTimeline();
       }, 1000);
+
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('./sw.js').catch((err) => {
+            console.warn('Enregistrement du service worker impossible:', err);
+          });
+        });
+      }
     })();
