@@ -1,0 +1,165 @@
+@keyframes pulse-soft {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.6; }
+    }
+    .animate-pulse-soft {
+      animation: pulse-soft 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    }
+    @keyframes warning-glow {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.35); }
+      50% { box-shadow: 0 0 28px 4px rgba(245, 158, 11, 0.55); }
+    }
+    .animate-warning-glow {
+      animation: warning-glow 1.8s ease-in-out infinite;
+    }
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+    body {
+      transition: background-color 0.25s ease, color 0.25s ease;
+    }
+
+    /* =====================================================================
+       VUE AFFICHE (Plein écran pour écran externe / vidéoprojecteur)
+       ===================================================================== */
+    #poster-view {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 40;
+      overflow: hidden;
+      display: none;
+      flex-direction: column;
+      justify-content: space-between;
+      align-items: center;
+      padding: clamp(1.25rem, 3vw, 3rem);
+      transition: background 0.35s ease, color 0.35s ease;
+    }
+    #poster-view.is-active {
+      display: flex;
+    }
+
+    /* 4 Thèmes d'affichage */
+    #poster-view[data-poster-theme="night"] {
+      background: radial-gradient(circle at 50% 42%, #1e1b4b 0%, #090d16 68%, #020617 100%);
+      color: #f8fafc;
+    }
+    #poster-view[data-poster-theme="amber"] {
+      background: radial-gradient(circle at 50% 42%, #451a03 0%, #1c1008 62%, #0c0704 100%);
+      color: #fef3c7;
+    }
+    #poster-view[data-poster-theme="emerald"] {
+      background: radial-gradient(circle at 50% 42%, #064e3b 0%, #022c22 65%, #021410 100%);
+      color: #ecfdf5;
+    }
+    #poster-view[data-poster-theme="light"] {
+      background: radial-gradient(circle at 50% 42%, #ffffff 0%, #e2e8f0 100%);
+      color: #0f172a;
+    }
+
+    /* 4 Polices Google Fonts */
+    #poster-view[data-poster-font="bd"] .poster-digits {
+      font-family: 'Bangers', cursive;
+      letter-spacing: 0.06em;
+      text-shadow: 0 6px 0 rgba(0, 0, 0, 0.32), 0 12px 28px rgba(0, 0, 0, 0.35);
+      -webkit-text-stroke: 2px rgba(15, 23, 42, 0.25);
+    }
+    #poster-view[data-poster-theme="light"][data-poster-font="bd"] .poster-digits {
+      text-shadow: 4px 4px 0 #facc15, 7px 7px 0 rgba(15, 23, 42, 0.18);
+      -webkit-text-stroke: 1.5px #0f172a;
+    }
+    #poster-view[data-poster-font="classic"] .poster-digits {
+      font-family: 'Playfair Display', Georgia, serif;
+      letter-spacing: -0.02em;
+    }
+    #poster-view[data-poster-font="elegant"] .poster-digits {
+      font-family: 'Cormorant Garamond', Georgia, serif;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+    #poster-view[data-poster-font="modern"] .poster-digits {
+      font-family: 'Space Grotesk', 'Inter', sans-serif;
+      letter-spacing: -0.03em;
+    }
+
+    .poster-digits {
+      font-size: calc(clamp(3.25rem, 12.5vw, 13.5rem) * var(--poster-font-scale, 1));
+      line-height: 0.95;
+      font-variant-numeric: tabular-nums;
+      display: inline-block;
+      will-change: transform, opacity;
+      transition: font-size 0.2s ease, text-shadow 0.3s ease;
+    }
+    .poster-unit-label {
+      font-size: clamp(0.7rem, 1.4vw, 1.15rem);
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      opacity: 0.68;
+      margin-top: clamp(0.35rem, 0.9vw, 0.85rem);
+      font-weight: 600;
+    }
+    .poster-separator {
+      font-size: calc(clamp(2.25rem, 7.5vw, 7.5rem) * var(--poster-font-scale, 1));
+      line-height: 0.9;
+      opacity: 0.3;
+      font-weight: 300;
+      transform: translateY(-0.18em);
+      user-select: none;
+    }
+
+    /* Clignotement / pulsation de la montre quand le temps de conclure est atteint */
+    @keyframes clock-urgent-blink {
+      0%, 100% {
+        opacity: 1;
+        filter: drop-shadow(0 0 18px rgba(239, 68, 68, 0.85));
+        transform: scale(1);
+      }
+      50% {
+        opacity: 0.38;
+        filter: drop-shadow(0 0 36px rgba(249, 115, 22, 0.95));
+        transform: scale(1.03);
+      }
+    }
+    .is-urgent-blink {
+      animation: clock-urgent-blink 1s ease-in-out infinite !important;
+      color: #ef4444 !important;
+    }
+    .poster-thermal-track {
+      background: rgba(255, 255, 255, 0.14);
+      box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35);
+    }
+    #poster-view[data-poster-theme="light"] .poster-thermal-track {
+      background: rgba(15, 23, 42, 0.12);
+    }
+    .thermal-progress-fill {
+      background: linear-gradient(90deg, #06b6d4 0%, #3b82f6 22%, #10b981 48%, #f59e0b 74%, #f97316 88%, #dc2626 100%);
+      background-size: 100% 100%;
+      transition: width 0.7s ease-out, box-shadow 0.4s ease;
+    }
+
+    /* Animations de transition des chiffres */
+    @keyframes digit-fade {
+      0% { opacity: 0.15; filter: blur(2px); }
+      100% { opacity: 1; filter: blur(0); }
+    }
+    @keyframes digit-slide {
+      0% { opacity: 0; transform: translateY(28%); }
+      100% { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes digit-zoom {
+      0% { opacity: 0.55; transform: scale(1.16); }
+      100% { opacity: 1; transform: scale(1); }
+    }
+    .anim-fade { animation: digit-fade 0.45s cubic-bezier(0.22, 1, 0.36, 1); }
+    .anim-slide { animation: digit-slide 0.4s cubic-bezier(0.22, 1, 0.36, 1); }
+    .anim-zoom { animation: digit-zoom 0.38s cubic-bezier(0.34, 1.56, 0.64, 1); }
+
+    #poster-controls-panel {
+      transition: opacity 0.25s ease, transform 0.25s ease;
+    }
+    #poster-controls-panel.is-hidden {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(12px) scale(0.98);
+    }

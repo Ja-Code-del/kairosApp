@@ -1,0 +1,950 @@
+(function () {
+      'use strict';
+
+      const STORAGE_KEY = 'chronoEventMulti_v2';
+      const THEME_KEY = 'chronoEventTheme_v1';
+
+      // Utilitaires date / heure locale
+      function toDateStr(d) {
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      }
+      function toTimeStr(d) {
+        return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+      }
+      function parseEventDateTime(dateStr, timeStr) {
+        return new Date(`${dateStr}T${timeStr}:00`).getTime();
+      }
+      function escapeHtml(str) {
+        return String(str || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#039;');
+      }
+
+      // Données de démonstration (un événement imminent/en cours + un événement futur)
+      function getDefaultState() {
+        const now = new Date();
+        const soonStart = new Date(now.getTime() - 2 * 60 * 1000); // A commencé il y a 2 min
+        const s1End = new Date(soonStart.getTime() + 4 * 60 * 1000); // Étape 1 finit dans ~2 min (idéal pour tester la transition !)
+        const s2End = new Date(s1End.getTime() + 15 * 60 * 1000);
+        const s3End = new Date(s2End.getTime() + 20 * 60 * 1000);
+
+        const futureDate = new Date(now.getTime() + 5 * 24 * 60 * 60 * 1000);
+
+        return {
+          selectedEventId: 'evt-live-demo',
+          settings: {
+            warningThresholdSec: 120,
+            transitionMessage: 'La prochaine étape va bientôt commencer, merci de conclure',
+            poster: {
+              font: 'modern',
+              anim: 'fade',
+              animTarget: 'both',
+              theme: 'night',
+              showSeconds: true,
+              fontScale: 100,
+              blinkOnWarning: true
+            }
+          },
+          events: [
+            {
+              id: 'evt-live-demo',
+              title: 'Session Produit (Démo en cours)',
+              date: toDateStr(soonStart),
+              startTime: toTimeStr(soonStart),
+              endTime: toTimeStr(s3End),
+              location: 'Melun — Salle Lumière',
+              description: 'Exemple en direct : la première étape se termine bientôt pour illustrer le message de transition.',
+              steps: [
+                { id: 'st-1', startTime: toTimeStr(soonStart), endTime: toTimeStr(s1End), title: 'Mot d’accueil & objectifs', note: 'Introduction rapide avec toute l’équipe.' },
+                { id: 'st-2', startTime: toTimeStr(s1End), endTime: toTimeStr(s2End), title: 'Présentation des nouveautés', note: 'Démonstration live des fonctionnalités.' },
+                { id: 'st-3', startTime: toTimeStr(s2End), endTime: toTimeStr(s3End), title: 'Questions & réponses', note: 'Échanges ouverts avec les participants.' }
+              ]
+            },
+            {
+              id: 'evt-future-demo',
+              title: 'Conférence Annuelle 2027',
+              date: toDateStr(futureDate),
+              startTime: '09:00',
+              endTime: '17:00',
+              location: 'Paris — Auditorium Central',
+              description: 'Journée complète de keynotes, d’ateliers collaboratifs et de networking.',
+              steps: [
+                { id: 'sf-1', startTime: '09:00', endTime: '09:30', title: 'Accueil & café', note: 'Retrait des badges dans le hall.' },
+                { id: 'sf-2', startTime: '09:30', endTime: '10:30', title: 'Keynote d’ouverture', note: 'Bilan et cap 2027.' },
+                { id: 'sf-3', startTime: '10:30', endTime: '12:00', title: 'Ateliers thématiques', note: 'Design, Tech & Produit.' },
+                { id: 'sf-4', startTime: '12:00', endTime: '13:30', title: 'Pause déjeuner', note: 'Buffet convivial.' }
+              ]
+            }
+          ]
+        };
+      }
+
+      let state = loadState();
+      let confirmCallback = null;
+      let lastPosterValues = { minutes: null, seconds: null };
+
+      function loadState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return getDefaultState();
+          const parsed = JSON.parse(raw);
+          if (!parsed || !Array.isArray(parsed.events)) return getDefaultState();
+          return parsed;
+        } catch (err) {
+          return getDefaultState();
+        }
+      }
+
+      function saveState() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        } catch (err) {
+          console.error('Erreur localStorage:', err);
+        }
+      }
+
+      function getSelectedEvent() {
+        return state.events.find(e => e.id === state.selectedEventId) || state.events[0] || null;
+      }
+
+      // Références DOM
+      const el = {
+        eventsCountLabel: document.getElementById('events-count-label'),
+        eventsList: document.getElementById('events-list'),
+        btnAddEvent: document.getElementById('btn-add-event'),
+        btnAddEventEmpty: document.getElementById('btn-add-event-empty'),
+        btnResetApp: document.getElementById('btn-reset-app'),
+        emptyEventState: document.getElementById('empty-event-state'),
+        activeWorkspace: document.getElementById('active-event-workspace'),
+        eventStatusBadge: document.getElementById('event-status-badge'),
+        eventScheduleDisplay: document.getElementById('event-schedule-display'),
+        eventTitleDisplay: document.getElementById('event-title-display'),
+        eventLocationDisplay: document.getElementById('event-location-display'),
+        eventDescDisplay: document.getElementById('event-desc-display'),
+        btnEditEvent: document.getElementById('btn-edit-event'),
+        btnDeleteEvent: document.getElementById('btn-delete-event'),
+        countdownPhaseLabel: document.getElementById('countdown-phase-label'),
+        countdownStepRange: document.getElementById('countdown-step-range'),
+        transitionBanner: document.getElementById('transition-banner'),
+        transitionBannerText: document.getElementById('transition-banner-text'),
+        countdownGrid: document.getElementById('countdown-grid'),
+        cdDaysCard: document.getElementById('cd-days-card'),
+        cdDays: document.getElementById('cd-days'),
+        cdHours: document.getElementById('cd-hours'),
+        cdMinutes: document.getElementById('cd-minutes'),
+        cdSeconds: document.getElementById('cd-seconds'),
+        countdownFinishedBox: document.getElementById('countdown-finished-box'),
+        progressLabel: document.getElementById('progress-label'),
+        progressPercent: document.getElementById('progress-percent'),
+        progressBar: document.getElementById('progress-bar'),
+        nextStepHint: document.getElementById('next-step-hint'),
+        timelineSummary: document.getElementById('timeline-summary'),
+        timelineContainer: document.getElementById('timeline-container'),
+        btnToggleStepForm: document.getElementById('btn-toggle-step-form'),
+        stepForm: document.getElementById('step-form'),
+        stepFormTitle: document.getElementById('step-form-title'),
+        stepId: document.getElementById('step-id'),
+        stepStart: document.getElementById('step-start'),
+        stepEnd: document.getElementById('step-end'),
+        stepTitle: document.getElementById('step-title'),
+        stepNote: document.getElementById('step-note'),
+        btnCancelStep: document.getElementById('btn-cancel-step'),
+        btnTheme: document.getElementById('btn-theme'),
+        btnCopy: document.getElementById('btn-copy'),
+        btnOpenPoster: document.getElementById('btn-open-poster'),
+        btnClosePoster: document.getElementById('btn-close-poster'),
+        btnPosterFullscreen: document.getElementById('btn-poster-fullscreen'),
+        btnPosterGear: document.getElementById('btn-poster-gear'),
+        posterView: document.getElementById('poster-view'),
+        posterControlsPanel: document.getElementById('poster-controls-panel'),
+        posterStatusDot: document.getElementById('poster-status-dot'),
+        posterStatusText: document.getElementById('poster-status-text'),
+        posterEventTitle: document.getElementById('poster-event-title'),
+        posterPhaseMessage: document.getElementById('poster-phase-message'),
+        posterTransitionBanner: document.getElementById('poster-transition-banner'),
+        posterTransitionText: document.getElementById('poster-transition-text'),
+        posterCountdownWrap: document.getElementById('poster-countdown-wrap'),
+        posterDaysBlock: document.getElementById('poster-days-block'),
+        posterDaysSep: document.getElementById('poster-days-sep'),
+        posterDays: document.getElementById('poster-days'),
+        posterHours: document.getElementById('poster-hours'),
+        posterMinutes: document.getElementById('poster-minutes'),
+        posterSeconds: document.getElementById('poster-seconds'),
+        posterSecSep: document.getElementById('poster-sec-sep'),
+        posterSecBlock: document.getElementById('poster-sec-block'),
+        posterFinishedWrap: document.getElementById('poster-finished-wrap'),
+        posterNextStep: document.getElementById('poster-next-step'),
+        posterNextTime: document.getElementById('poster-next-time'),
+        posterNextTitle: document.getElementById('poster-next-title'),
+        posterProgressBar: document.getElementById('poster-progress-bar'),
+        posterThermalBar: document.getElementById('poster-thermal-bar'),
+        posterThermalPercent: document.getElementById('poster-thermal-percent'),
+        posterSelectFont: document.getElementById('poster-select-font'),
+        posterSelectAnim: document.getElementById('poster-select-anim'),
+        posterSelectTarget: document.getElementById('poster-select-target'),
+        posterSelectTheme: document.getElementById('poster-select-theme'),
+        posterRangeFontSize: document.getElementById('poster-range-font-size'),
+        posterFontSizeValue: document.getElementById('poster-font-size-value'),
+        btnFontDec: document.getElementById('btn-font-dec'),
+        btnFontInc: document.getElementById('btn-font-inc'),
+        posterInputWarningSec: document.getElementById('poster-input-warning-sec'),
+        posterInputWarningMsg: document.getElementById('poster-input-warning-msg'),
+        posterToggleSeconds: document.getElementById('poster-toggle-seconds'),
+        posterToggleBlink: document.getElementById('poster-toggle-blink'),
+        eventModal: document.getElementById('event-modal'),
+        eventModalTitle: document.getElementById('event-modal-title'),
+        eventForm: document.getElementById('event-form'),
+        editEventId: document.getElementById('edit-event-id'),
+        inputEventTitle: document.getElementById('input-event-title'),
+        inputEventDate: document.getElementById('input-event-date'),
+        inputEventStart: document.getElementById('input-event-start'),
+        inputEventEnd: document.getElementById('input-event-end'),
+        inputEventLocation: document.getElementById('input-event-location'),
+        inputEventDesc: document.getElementById('input-event-desc'),
+        btnCloseModal: document.getElementById('btn-close-modal'),
+        btnCancelModal: document.getElementById('btn-cancel-modal'),
+        toast: document.getElementById('toast'),
+        toastText: document.getElementById('toast-text'),
+        confirmModal: document.getElementById('confirm-modal'),
+        confirmTitle: document.getElementById('confirm-title'),
+        confirmMessage: document.getElementById('confirm-message'),
+        btnConfirmCancel: document.getElementById('btn-confirm-cancel'),
+        btnConfirmOk: document.getElementById('btn-confirm-ok'),
+      };
+
+      // Toast & Confirmation (zéro alert/confirm)
+      let toastTimeout;
+      function showToast(msg) {
+        el.toastText.textContent = msg;
+        el.toast.classList.remove('opacity-0', 'translate-y-2');
+        el.toast.classList.add('opacity-100', 'translate-y-0');
+        clearTimeout(toastTimeout);
+        toastTimeout = setTimeout(() => {
+          el.toast.classList.add('opacity-0', 'translate-y-2');
+          el.toast.classList.remove('opacity-100', 'translate-y-0');
+        }, 2500);
+      }
+
+      function openConfirm(title, message, onConfirm) {
+        el.confirmTitle.textContent = title;
+        el.confirmMessage.textContent = message;
+        confirmCallback = onConfirm;
+        el.confirmModal.classList.remove('hidden');
+        el.confirmModal.classList.add('flex');
+      }
+      function closeConfirm() {
+        el.confirmModal.classList.add('hidden');
+        el.confirmModal.classList.remove('flex');
+        confirmCallback = null;
+      }
+
+      // Thème clair / sombre dashboard
+      function initTheme() {
+        const saved = localStorage.getItem(THEME_KEY);
+        if (saved === 'dark' || (!saved && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+          document.documentElement.classList.add('dark');
+        }
+      }
+      function toggleTheme() {
+        const isDark = document.documentElement.classList.toggle('dark');
+        localStorage.setItem(THEME_KEY, isDark ? 'dark' : 'light');
+      }
+
+      // Calcul du statut global d'un événement
+      function getEventStatus(evt, nowMs = Date.now()) {
+        const start = parseEventDateTime(evt.date, evt.startTime);
+        const end = parseEventDateTime(evt.date, evt.endTime);
+        if (nowMs < start) return 'upcoming';
+        if (nowMs >= start && nowMs <= end) return 'live';
+        return 'finished';
+      }
+
+      function formatDateShortFR(dateStr) {
+        const dt = new Date(`${dateStr}T12:00:00`);
+        if (isNaN(dt.getTime())) return dateStr;
+        return new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }).format(dt);
+      }
+
+      // Calcul intelligent des 3 phases + transition pour l'événement actif
+      function computePhase(evt, nowMs = Date.now()) {
+        const startMs = parseEventDateTime(evt.date, evt.startTime);
+        const endMs = parseEventDateTime(evt.date, evt.endTime);
+        const warningMs = (state.settings.warningThresholdSec || 120) * 1000;
+        const steps = Array.isArray(evt.steps) ? evt.steps : [];
+
+        // Phase 1 : Avant le début
+        if (nowMs < startMs) {
+          return {
+            phase: 'before',
+            badge: 'À venir',
+            phaseLabel: 'Votre programme commence dans',
+            stepRange: `Début prévu à ${evt.startTime}`,
+            remainingMs: startMs - nowMs,
+            progressPct: 0,
+            isWarning: false,
+            activeStep: null,
+            nextStep: steps[0] || null
+          };
+        }
+
+        // Phase 3 : Après la fin
+        if (nowMs > endMs) {
+          return {
+            phase: 'finished',
+            badge: 'Terminé',
+            phaseLabel: 'Programme terminé',
+            stepRange: `${evt.startTime} – ${evt.endTime}`,
+            remainingMs: 0,
+            progressPct: 100,
+            isWarning: false,
+            activeStep: null,
+            nextStep: null
+          };
+        }
+
+        // Phase 2 : Pendant l'événement -> recherche de l'étape active
+        for (let i = 0; i < steps.length; i++) {
+          const st = steps[i];
+          const sStart = parseEventDateTime(evt.date, st.startTime);
+          const sEnd = parseEventDateTime(evt.date, st.endTime);
+          if (nowMs >= sStart && nowMs < sEnd) {
+            const rem = sEnd - nowMs;
+            const total = Math.max(1, sEnd - sStart);
+            return {
+              phase: 'during',
+              badge: 'En cours',
+              phaseLabel: `Étape en cours : ${st.title}`,
+              stepRange: `${st.startTime} – ${st.endTime}`,
+              remainingMs: rem,
+              progressPct: Math.min(100, Math.max(0, Math.round(((nowMs - sStart) / total) * 100))),
+              isWarning: rem <= warningMs,
+              activeStep: st,
+              nextStep: steps[i + 1] || null
+            };
+          }
+        }
+
+        // Entre deux étapes : trouver la prochaine étape
+        const nextUpcoming = steps.find(st => parseEventDateTime(evt.date, st.startTime) > nowMs) || null;
+        if (nextUpcoming) {
+          const nStart = parseEventDateTime(evt.date, nextUpcoming.startTime);
+          const rem = nStart - nowMs;
+          return {
+            phase: 'during',
+            badge: 'En cours',
+            phaseLabel: `Prochaine étape dans : ${nextUpcoming.title}`,
+            stepRange: `Reprise à ${nextUpcoming.startTime}`,
+            remainingMs: rem,
+            progressPct: Math.min(100, Math.max(0, Math.round(((nowMs - startMs) / Math.max(1, endMs - startMs)) * 100))),
+            isWarning: rem <= warningMs,
+            activeStep: null,
+            nextStep: nextUpcoming
+          };
+        }
+
+        // Sinon temps restant jusqu'à la fin globale de l'événement
+        const rem = endMs - nowMs;
+        return {
+          phase: 'during',
+          badge: 'En cours',
+          phaseLabel: 'Temps restant avant la fin du programme',
+          stepRange: `${evt.startTime} – ${evt.endTime}`,
+          remainingMs: rem,
+          progressPct: Math.min(100, Math.max(0, Math.round(((nowMs - startMs) / Math.max(1, endMs - startMs)) * 100))),
+          isWarning: rem <= warningMs,
+          activeStep: null,
+          nextStep: null
+        };
+      }
+
+      // Rendu de la liste "Tous les événements"
+      function renderEventsList() {
+        const count = state.events.length;
+        el.eventsCountLabel.textContent = `${count} événement${count > 1 ? 's' : ''}`;
+
+        if (count === 0) {
+          el.eventsList.innerHTML = `<div class="text-xs text-slate-400 text-center py-6 border border-dashed border-slate-200 dark:border-slate-700 rounded-2xl">Aucun événement enregistré.</div>`;
+          return;
+        }
+
+        const nowMs = Date.now();
+        el.eventsList.innerHTML = state.events.map(evt => {
+          const isSelected = evt.id === state.selectedEventId;
+          const status = getEventStatus(evt, nowMs);
+          let badgeClass = 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300';
+          let badgeText = 'À venir';
+          if (status === 'live') {
+            badgeClass = 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300';
+            badgeText = 'En cours';
+          } else if (status === 'finished') {
+            badgeClass = 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400';
+            badgeText = 'Terminé';
+          }
+
+          const stepCount = (evt.steps || []).length;
+          return `
+            <button type="button" data-select-event="${escapeHtml(evt.id)}" class="w-full text-left rounded-2xl border p-3.5 transition space-y-2 ${isSelected ? 'bg-indigo-50/70 dark:bg-indigo-950/30 border-indigo-300 dark:border-indigo-700 shadow-sm' : 'bg-slate-50/60 dark:bg-slate-850/50 border-slate-200/70 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'}">
+              <div class="flex items-start justify-between gap-2">
+                <span class="text-sm font-bold text-slate-900 dark:text-white leading-snug line-clamp-1">${escapeHtml(evt.title)}</span>
+                <span class="shrink-0 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide ${badgeClass}">${badgeText}</span>
+              </div>
+              <div class="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                <span>${formatDateShortFR(evt.date)} • ${escapeHtml(evt.startTime)}–${escapeHtml(evt.endTime)}</span>
+                <span>${stepCount} étape${stepCount > 1 ? 's' : ''}</span>
+              </div>
+            </button>
+          `;
+        }).join('');
+      }
+
+      // Rendu des informations de l'événement actif
+      function renderActiveEventHeader() {
+        const evt = getSelectedEvent();
+        if (!evt) {
+          el.emptyEventState.classList.remove('hidden');
+          el.activeWorkspace.classList.add('hidden');
+          return;
+        }
+        el.emptyEventState.classList.add('hidden');
+        el.activeWorkspace.classList.remove('hidden');
+
+        el.eventTitleDisplay.textContent = evt.title;
+        el.eventScheduleDisplay.textContent = `${formatDateShortFR(evt.date)} • ${evt.startTime} – ${evt.endTime}`;
+        if (evt.location) {
+          el.eventLocationDisplay.classList.remove('hidden');
+          el.eventLocationDisplay.innerHTML = `<svg class="w-4 h-4 text-slate-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/></svg><span>${escapeHtml(evt.location)}</span>`;
+        } else {
+          el.eventLocationDisplay.classList.add('hidden');
+        }
+        el.eventDescDisplay.classList.toggle('hidden', !evt.description);
+        el.eventDescDisplay.textContent = evt.description || '';
+      }
+
+      // Rendu du chronogramme avec boutons monter/descendre, modifier, supprimer
+      function renderTimeline() {
+        const evt = getSelectedEvent();
+        if (!evt) return;
+        const steps = evt.steps || [];
+        const nowMs = Date.now();
+        const warningMs = (state.settings.warningThresholdSec || 120) * 1000;
+
+        el.timelineSummary.textContent = steps.length === 0
+          ? 'Aucune étape programmée'
+          : `${steps.length} étape${steps.length > 1 ? 's' : ''} programmée${steps.length > 1 ? 's' : ''}`;
+
+        if (steps.length === 0) {
+          el.timelineContainer.innerHTML = `<div class="text-center py-8 px-4 rounded-2xl border border-dashed border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 text-sm">Ajoutez des étapes pour activer le compte à rebours par partie.</div>`;
+          return;
+        }
+
+        el.timelineContainer.innerHTML = steps.map((st, idx) => {
+          const sStart = parseEventDateTime(evt.date, st.startTime);
+          const sEnd = parseEventDateTime(evt.date, st.endTime);
+
+          let badge = `<span class="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">À venir</span>`;
+          let cardClass = 'bg-slate-50/70 dark:bg-slate-850/60 border-slate-200/70 dark:border-slate-800';
+          let dotClass = 'bg-indigo-500';
+
+          if (nowMs >= sEnd) {
+            badge = `<span class="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-200/70 text-slate-600 dark:bg-slate-800 dark:text-slate-400">Terminée</span>`;
+            dotClass = 'bg-slate-400';
+          } else if (nowMs >= sStart && nowMs < sEnd) {
+            const rem = sEnd - nowMs;
+            if (rem <= warningMs) {
+              badge = `<span class="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300 animate-pulse-soft">Bientôt terminée</span>`;
+              cardClass = 'bg-amber-50/50 dark:bg-amber-950/20 border-amber-300 dark:border-amber-800';
+              dotClass = 'bg-amber-500 ring-4 ring-amber-500/20';
+            } else {
+              badge = `<span class="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 animate-pulse-soft">En cours</span>`;
+              cardClass = 'bg-emerald-50/40 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-900/60';
+              dotClass = 'bg-emerald-500 ring-4 ring-emerald-500/20';
+            }
+          }
+
+          return `
+            <div class="group flex items-start gap-3 sm:gap-4 rounded-2xl border p-4 transition ${cardClass}">
+              <div class="w-24 shrink-0 pt-0.5 text-right tabular-nums">
+                <div class="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100">${escapeHtml(st.startTime)}</div>
+                <div class="text-[11px] text-slate-400">→ ${escapeHtml(st.endTime)}</div>
+              </div>
+              <div class="flex flex-col items-center self-stretch pt-1.5">
+                <span class="w-2.5 h-2.5 rounded-full shrink-0 ${dotClass}"></span>
+                ${idx < steps.length - 1 ? '<span class="w-px flex-1 bg-slate-200 dark:bg-slate-700 my-1"></span>' : ''}
+              </div>
+              <div class="flex-1 min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="text-sm sm:text-base font-semibold text-slate-900 dark:text-white">${escapeHtml(st.title)}</span>
+                  ${badge}
+                </div>
+                ${st.note ? `<p class="mt-1 text-xs sm:text-sm text-slate-500 dark:text-slate-400">${escapeHtml(st.note)}</p>` : ''}
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <button type="button" data-step-action="up" data-idx="${idx}" ${idx === 0 ? 'disabled' : ''} title="Monter" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 disabled:opacity-25">↑</button>
+                <button type="button" data-step-action="down" data-idx="${idx}" ${idx === steps.length - 1 ? 'disabled' : ''} title="Descendre" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 disabled:opacity-25">↓</button>
+                <button type="button" data-step-action="edit" data-id="${escapeHtml(st.id)}" title="Modifier" class="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 transition">
+                  <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+                </button>
+                <button type="button" data-step-action="delete" data-id="${escapeHtml(st.id)}" title="Supprimer" class="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition">
+                  <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                </button>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      // Animation sur changement de chiffre dans la Vue Affiche
+      function triggerDigitAnim(node, animType) {
+        if (!animType || animType === 'none') return;
+        node.classList.remove('anim-fade', 'anim-slide', 'anim-zoom');
+        void node.offsetWidth;
+        node.classList.add(`anim-${animType}`);
+      }
+
+      function applyPosterPrefs() {
+        const p = state.settings.poster;
+        if (typeof p.fontScale !== 'number') p.fontScale = 100;
+        if (typeof p.blinkOnWarning !== 'boolean') p.blinkOnWarning = true;
+
+        el.posterView.setAttribute('data-poster-font', p.font);
+        el.posterView.setAttribute('data-poster-theme', p.theme);
+        el.posterView.style.setProperty('--poster-font-scale', String(p.fontScale / 100));
+
+        el.posterSelectFont.value = p.font;
+        el.posterSelectAnim.value = p.anim;
+        el.posterSelectTarget.value = p.animTarget;
+        el.posterSelectTheme.value = p.theme;
+        el.posterRangeFontSize.value = String(p.fontScale);
+        el.posterFontSizeValue.textContent = `${p.fontScale}%`;
+        el.posterToggleSeconds.checked = p.showSeconds;
+        el.posterToggleBlink.checked = p.blinkOnWarning;
+        el.posterInputWarningSec.value = state.settings.warningThresholdSec;
+        el.posterInputWarningMsg.value = state.settings.transitionMessage;
+
+        el.posterSecBlock.classList.toggle('hidden', !p.showSeconds);
+        el.posterSecSep.classList.toggle('hidden', !p.showSeconds);
+      }
+
+      // Mise à jour temps réel (chaque seconde)
+      function tick() {
+        const evt = getSelectedEvent();
+        if (!evt) return;
+        const info = computePhase(evt, Date.now());
+        const shouldBlink = info.isWarning && (state.settings.poster.blinkOnWarning !== false);
+        const pct = Math.max(0, Math.min(100, info.progressPct));
+
+        // Badge global
+        if (info.phase === 'before') {
+          el.eventStatusBadge.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-100 dark:border-indigo-900/50';
+          el.eventStatusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-indigo-500 animate-pulse-soft"></span><span>À venir</span>`;
+        } else if (info.phase === 'during') {
+          el.eventStatusBadge.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-100 dark:border-emerald-900/50';
+          el.eventStatusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span><span>En cours</span>`;
+        } else {
+          el.eventStatusBadge.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700';
+          el.eventStatusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-slate-400"></span><span>Terminé</span>`;
+        }
+
+        el.countdownPhaseLabel.textContent = info.phaseLabel;
+        el.countdownStepRange.textContent = info.stepRange;
+
+        // Bandeau de transition
+        el.transitionBanner.classList.toggle('hidden', !info.isWarning);
+        el.transitionBannerText.textContent = state.settings.transitionMessage;
+
+        if (info.phase === 'finished') {
+          el.countdownGrid.classList.add('hidden');
+          el.countdownFinishedBox.classList.remove('hidden');
+          el.progressLabel.textContent = 'Programme achevé';
+          el.progressPercent.textContent = '100%';
+          el.progressBar.style.width = '100%';
+          el.nextStepHint.classList.add('hidden');
+        } else {
+          el.countdownGrid.classList.remove('hidden');
+          el.countdownFinishedBox.classList.add('hidden');
+
+          const totalSec = Math.max(0, Math.floor(info.remainingMs / 1000));
+          const days = Math.floor(totalSec / 86400);
+          const hours = Math.floor((totalSec % 86400) / 3600);
+          const minutes = Math.floor((totalSec % 3600) / 60);
+          const seconds = totalSec % 60;
+
+          el.cdDays.textContent = String(days).padStart(2, '0');
+          el.cdHours.textContent = String(hours).padStart(2, '0');
+          el.cdMinutes.textContent = String(minutes).padStart(2, '0');
+          el.cdSeconds.textContent = String(seconds).padStart(2, '0');
+          el.cdDaysCard.classList.toggle('hidden', days === 0 && info.phase === 'during');
+
+          // Effet clignotement sur la montre en vue principale
+          el.countdownGrid.classList.toggle('is-urgent-blink', shouldBlink);
+
+          el.progressLabel.textContent = info.activeStep ? `Avancement : ${info.activeStep.title}` : 'Progression';
+          el.progressPercent.textContent = `${pct}%`;
+          el.progressBar.style.width = `${pct}%`;
+          el.progressBar.className = 'h-full rounded-full thermal-progress-fill';
+          el.progressBar.style.boxShadow = info.isWarning ? '0 0 18px rgba(239, 68, 68, 0.8)' : 'none';
+
+          if (info.nextStep) {
+            el.nextStepHint.classList.remove('hidden');
+            el.nextStepHint.textContent = `Ensuite : ${info.nextStep.startTime} — ${info.nextStep.title}`;
+          } else {
+            el.nextStepHint.classList.add('hidden');
+          }
+
+          // Synchronisation Vue Affiche
+          if (el.posterView.classList.contains('is-active')) {
+            el.posterEventTitle.textContent = evt.title;
+            el.posterPhaseMessage.textContent = info.phaseLabel;
+            el.posterStatusText.textContent = info.badge;
+            el.posterStatusDot.className = `w-2 h-2 rounded-full ${info.phase === 'during' ? (info.isWarning ? 'bg-amber-400 animate-ping' : 'bg-emerald-400 animate-pulse') : 'bg-indigo-400 animate-pulse-soft'}`;
+            el.posterTransitionBanner.classList.toggle('hidden', !info.isWarning);
+            el.posterTransitionText.textContent = state.settings.transitionMessage;
+
+            el.posterCountdownWrap.classList.remove('hidden');
+            el.posterFinishedWrap.classList.add('hidden');
+            el.posterCountdownWrap.classList.toggle('is-urgent-blink', shouldBlink);
+
+            const dStr = String(days).padStart(2, '0');
+            const hStr = String(hours).padStart(2, '0');
+            const mStr = String(minutes).padStart(2, '0');
+            const sStr = String(seconds).padStart(2, '0');
+
+            el.posterDaysBlock.classList.toggle('hidden', days === 0);
+            el.posterDaysSep.classList.toggle('hidden', days === 0);
+            el.posterDays.textContent = dStr;
+            el.posterHours.textContent = hStr;
+
+            const p = state.settings.poster;
+            if (lastPosterValues.minutes !== mStr) {
+              el.posterMinutes.textContent = mStr;
+              if (lastPosterValues.minutes !== null && (p.animTarget === 'both' || p.animTarget === 'minutes')) {
+                triggerDigitAnim(el.posterMinutes, p.anim);
+              }
+            }
+            if (lastPosterValues.seconds !== sStr) {
+              el.posterSeconds.textContent = sStr;
+              if (lastPosterValues.seconds !== null && (p.animTarget === 'both' || p.animTarget === 'seconds')) {
+                triggerDigitAnim(el.posterSeconds, p.anim);
+              }
+            }
+            lastPosterValues = { minutes: mStr, seconds: sStr };
+
+            el.posterProgressBar.style.width = `${pct}%`;
+            el.posterThermalBar.style.width = `${pct}%`;
+            el.posterThermalBar.style.boxShadow = info.isWarning ? '0 0 22px rgba(239, 68, 68, 0.9)' : 'none';
+            el.posterThermalPercent.textContent = `${pct}%`;
+
+            if (info.nextStep) {
+              el.posterNextStep.classList.remove('hidden');
+              el.posterNextTime.textContent = info.nextStep.startTime;
+              el.posterNextTitle.textContent = info.nextStep.title;
+            } else {
+              el.posterNextStep.classList.add('hidden');
+            }
+          }
+        }
+
+        if (info.phase === 'finished') {
+          el.countdownGrid.classList.remove('is-urgent-blink');
+          el.posterCountdownWrap.classList.remove('is-urgent-blink');
+        }
+
+        if (info.phase === 'finished' && el.posterView.classList.contains('is-active')) {
+          el.posterEventTitle.textContent = evt.title;
+          el.posterPhaseMessage.textContent = '';
+          el.posterStatusText.textContent = 'Terminé';
+          el.posterTransitionBanner.classList.add('hidden');
+          el.posterCountdownWrap.classList.add('hidden');
+          el.posterFinishedWrap.classList.remove('hidden');
+          el.posterNextStep.classList.add('hidden');
+          el.posterProgressBar.style.width = '100%';
+          el.posterThermalBar.style.width = '100%';
+          el.posterThermalPercent.textContent = '100%';
+        }
+      }
+
+      function renderAll() {
+        renderEventsList();
+        renderActiveEventHeader();
+        renderTimeline();
+        tick();
+      }
+
+      // Modale Événement (Créer / Modifier)
+      function openEventModal(evt = null) {
+        if (evt) {
+          el.eventModalTitle.textContent = 'Modifier l’événement';
+          el.editEventId.value = evt.id;
+          el.inputEventTitle.value = evt.title;
+          el.inputEventDate.value = evt.date;
+          el.inputEventStart.value = evt.startTime;
+          el.inputEventEnd.value = evt.endTime;
+          el.inputEventLocation.value = evt.location || '';
+          el.inputEventDesc.value = evt.description || '';
+        } else {
+          const today = new Date();
+          el.eventModalTitle.textContent = 'Nouvel événement';
+          el.editEventId.value = '';
+          el.inputEventTitle.value = '';
+          el.inputEventDate.value = toDateStr(today);
+          el.inputEventStart.value = '09:00';
+          el.inputEventEnd.value = '12:00';
+          el.inputEventLocation.value = '';
+          el.inputEventDesc.value = '';
+        }
+        el.eventModal.classList.remove('hidden');
+        el.eventModal.classList.add('flex');
+        el.inputEventTitle.focus();
+      }
+      function closeEventModal() {
+        el.eventModal.classList.add('hidden');
+        el.eventModal.classList.remove('flex');
+      }
+
+      // Formulaire étape
+      function openStepForm(st = null) {
+        const evt = getSelectedEvent();
+        if (!evt) return;
+        el.stepForm.classList.remove('hidden');
+        if (st) {
+          el.stepFormTitle.textContent = 'Modifier l’étape';
+          el.stepId.value = st.id;
+          el.stepStart.value = st.startTime;
+          el.stepEnd.value = st.endTime;
+          el.stepTitle.value = st.title;
+          el.stepNote.value = st.note || '';
+        } else {
+          el.stepFormTitle.textContent = 'Nouvelle étape';
+          el.stepId.value = '';
+          const last = evt.steps[evt.steps.length - 1];
+          el.stepStart.value = last ? last.endTime : evt.startTime;
+          el.stepEnd.value = evt.endTime;
+          el.stepTitle.value = '';
+          el.stepNote.value = '';
+        }
+        el.stepTitle.focus();
+      }
+      function closeStepForm() {
+        el.stepForm.classList.add('hidden');
+        el.stepForm.reset();
+        el.stepId.value = '';
+      }
+
+      // Export texte dans le presse-papiers
+      function copyProgram() {
+        const evt = getSelectedEvent();
+        if (!evt) return;
+        const lines = [
+          `📅 ${evt.title}`,
+          `🕒 ${formatDateShortFR(evt.date)} de ${evt.startTime} à ${evt.endTime}`,
+          evt.location ? `📍 ${evt.location}` : '',
+          '',
+          '--- CHRONOGRAMME ---'
+        ].filter(Boolean);
+        (evt.steps || []).forEach(s => {
+          lines.push(`${s.startTime} – ${s.endTime} : ${s.title}`);
+          if (s.note) lines.push(`   ${s.note}`);
+        });
+        const ta = document.createElement('textarea');
+        ta.value = lines.join('\n');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+          showToast('Chronogramme copié !');
+        } catch (e) {
+          showToast('Copie impossible.');
+        }
+        document.body.removeChild(ta);
+      }
+
+      // Vue Affiche
+      function openPosterView() {
+        if (!getSelectedEvent()) {
+          showToast('Créez d’abord un événement.');
+          return;
+        }
+        applyPosterPrefs();
+        lastPosterValues = { minutes: null, seconds: null };
+        el.posterView.classList.add('is-active');
+        el.posterView.setAttribute('aria-hidden', 'false');
+        document.body.style.overflow = 'hidden';
+        tick();
+      }
+      function closePosterView() {
+        el.posterView.classList.remove('is-active');
+        el.posterView.setAttribute('aria-hidden', 'true');
+        document.body.style.overflow = '';
+        if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      }
+
+      // Écouteurs d'événements
+      el.eventsList.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-select-event]');
+        if (!btn) return;
+        state.selectedEventId = btn.getAttribute('data-select-event');
+        saveState();
+        closeStepForm();
+        renderAll();
+      });
+
+      el.btnAddEvent.addEventListener('click', () => openEventModal(null));
+      el.btnAddEventEmpty.addEventListener('click', () => openEventModal(null));
+      el.btnEditEvent.addEventListener('click', () => {
+        const evt = getSelectedEvent();
+        if (evt) openEventModal(evt);
+      });
+      el.btnDeleteEvent.addEventListener('click', () => {
+        const evt = getSelectedEvent();
+        if (!evt) return;
+        openConfirm('Supprimer cet événement ?', `« ${evt.title} » et son chronogramme seront supprimés définitivement.`, () => {
+          state.events = state.events.filter(x => x.id !== evt.id);
+          state.selectedEventId = state.events[0] ? state.events[0].id : null;
+          saveState();
+          renderAll();
+          showToast('Événement supprimé.');
+        });
+      });
+
+      el.btnCloseModal.addEventListener('click', closeEventModal);
+      el.btnCancelModal.addEventListener('click', closeEventModal);
+      el.eventModal.addEventListener('click', (e) => { if (e.target === el.eventModal) closeEventModal(); });
+
+      el.eventForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const id = el.editEventId.value;
+        const data = {
+          title: el.inputEventTitle.value.trim(),
+          date: el.inputEventDate.value,
+          startTime: el.inputEventStart.value,
+          endTime: el.inputEventEnd.value,
+          location: el.inputEventLocation.value.trim(),
+          description: el.inputEventDesc.value.trim()
+        };
+        if (id) {
+          const idx = state.events.findIndex(x => x.id === id);
+          if (idx !== -1) state.events[idx] = { ...state.events[idx], ...data };
+          showToast('Événement mis à jour.');
+        } else {
+          const newEvt = { id: `evt-${Date.now()}`, ...data, steps: [] };
+          state.events.unshift(newEvt);
+          state.selectedEventId = newEvt.id;
+          showToast('Nouvel événement ajouté.');
+        }
+        saveState();
+        closeEventModal();
+        renderAll();
+      });
+
+      el.btnToggleStepForm.addEventListener('click', () => {
+        if (el.stepForm.classList.contains('hidden')) openStepForm(null);
+        else closeStepForm();
+      });
+      el.btnCancelStep.addEventListener('click', closeStepForm);
+
+      el.stepForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const evt = getSelectedEvent();
+        if (!evt) return;
+        const sid = el.stepId.value;
+        const newStep = {
+          id: sid || `st-${Date.now()}`,
+          startTime: el.stepStart.value,
+          endTime: el.stepEnd.value,
+          title: el.stepTitle.value.trim(),
+          note: el.stepNote.value.trim()
+        };
+        if (sid) {
+          const idx = evt.steps.findIndex(s => s.id === sid);
+          if (idx !== -1) evt.steps[idx] = newStep;
+          showToast('Étape modifiée.');
+        } else {
+          evt.steps.push(newStep);
+          showToast('Étape ajoutée.');
+        }
+        saveState();
+        closeStepForm();
+        renderAll();
+      });
+
+      el.timelineContainer.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-step-action]');
+        if (!btn) return;
+        const evt = getSelectedEvent();
+        if (!evt) return;
+        const action = btn.getAttribute('data-step-action');
+        if (action === 'up' || action === 'down') {
+          const idx = parseInt(btn.getAttribute('data-idx'), 10);
+          const swapIdx = action === 'up' ? idx - 1 : idx + 1;
+          if (swapIdx >= 0 && swapIdx < evt.steps.length) {
+            [evt.steps[idx], evt.steps[swapIdx]] = [evt.steps[swapIdx], evt.steps[idx]];
+            saveState();
+            renderTimeline();
+          }
+        } else if (action === 'edit') {
+          const st = evt.steps.find(s => s.id === btn.getAttribute('data-id'));
+          if (st) openStepForm(st);
+        } else if (action === 'delete') {
+          evt.steps = evt.steps.filter(s => s.id !== btn.getAttribute('data-id'));
+          saveState();
+          renderAll();
+          showToast('Étape supprimée.');
+        }
+      });
+
+      el.btnTheme.addEventListener('click', toggleTheme);
+      el.btnCopy.addEventListener('click', copyProgram);
+      el.btnOpenPoster.addEventListener('click', openPosterView);
+      el.btnClosePoster.addEventListener('click', closePosterView);
+      el.btnPosterGear.addEventListener('click', () => el.posterControlsPanel.classList.toggle('is-hidden'));
+      el.btnPosterFullscreen.addEventListener('click', () => {
+        if (!document.fullscreenElement) el.posterView.requestFullscreen?.().catch(() => {});
+        else document.exitFullscreen?.().catch(() => {});
+      });
+
+      el.posterSelectFont.addEventListener('change', (e) => { state.settings.poster.font = e.target.value; saveState(); applyPosterPrefs(); });
+      el.posterSelectAnim.addEventListener('change', (e) => { state.settings.poster.anim = e.target.value; saveState(); });
+      el.posterSelectTarget.addEventListener('change', (e) => { state.settings.poster.animTarget = e.target.value; saveState(); });
+      el.posterSelectTheme.addEventListener('change', (e) => { state.settings.poster.theme = e.target.value; saveState(); applyPosterPrefs(); });
+      el.posterRangeFontSize.addEventListener('input', (e) => { state.settings.poster.fontScale = parseInt(e.target.value, 10) || 100; saveState(); applyPosterPrefs(); });
+      el.btnFontDec.addEventListener('click', () => { state.settings.poster.fontScale = Math.max(60, (state.settings.poster.fontScale || 100) - 10); saveState(); applyPosterPrefs(); });
+      el.btnFontInc.addEventListener('click', () => { state.settings.poster.fontScale = Math.min(200, (state.settings.poster.fontScale || 100) + 10); saveState(); applyPosterPrefs(); });
+      el.posterToggleSeconds.addEventListener('change', (e) => { state.settings.poster.showSeconds = e.target.checked; saveState(); applyPosterPrefs(); });
+      el.posterToggleBlink.addEventListener('change', (e) => { state.settings.poster.blinkOnWarning = e.target.checked; saveState(); tick(); });
+      el.posterInputWarningSec.addEventListener('input', (e) => { state.settings.warningThresholdSec = Math.max(10, parseInt(e.target.value || '120', 10)); saveState(); tick(); });
+      el.posterInputWarningMsg.addEventListener('input', (e) => { state.settings.transitionMessage = e.target.value || 'La prochaine étape va bientôt commencer, merci de conclure'; saveState(); tick(); });
+
+      document.addEventListener('keydown', (e) => {
+        if (!el.posterView.classList.contains('is-active')) return;
+        if (e.key === 'Escape') closePosterView();
+        else if (e.key === 'h' || e.key === 'H') el.posterControlsPanel.classList.toggle('is-hidden');
+      });
+
+      el.btnResetApp.addEventListener('click', () => {
+        openConfirm('Réinitialiser les données de démo ?', 'Tous les événements actuels seront remplacés par les 2 exemples de démonstration.', () => {
+          state = getDefaultState();
+          saveState();
+          renderAll();
+          showToast('Données de démo restaurées.');
+        });
+      });
+      el.btnConfirmCancel.addEventListener('click', closeConfirm);
+      el.btnConfirmOk.addEventListener('click', () => {
+        if (typeof confirmCallback === 'function') confirmCallback();
+        closeConfirm();
+      });
+
+      // Démarrage
+      initTheme();
+      renderAll();
+      setInterval(() => {
+        tick();
+        renderEventsList();
+        renderTimeline();
+      }, 1000);
+    })();
