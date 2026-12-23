@@ -89,6 +89,26 @@
       let pendingEventBackgroundImage = null;
       let pendingEventSteps = [];
       let editingPendingStepId = null;
+      let runtimeOffsetMs = 0;
+      let runtimeFrozenMs = null;
+      let runtimeStarted = true;
+      let runtimeHoldStepId = null;
+      let runtimeHoldStartedAt = null;
+      let runtimeNextChoiceShownFor = null;
+      let runtimeCatchupPending = null;
+
+      function timeToMinutes(time) {
+        if (!time || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return null;
+        const [hours, minutes] = time.split(':').map(Number);
+        return hours * 60 + minutes;
+      }
+
+      function intervalMinutes(start, end) {
+        const startMinutes = timeToMinutes(start);
+        const endMinutes = timeToMinutes(end);
+        if (startMinutes === null || endMinutes === null) return null;
+        return endMinutes >= startMinutes ? endMinutes - startMinutes : (24 * 60 - startMinutes) + endMinutes;
+      }
 
       async function acquirePosterWakeLock() {
         if (!('wakeLock' in navigator) || !el.posterView.classList.contains('is-active')) return;
@@ -177,6 +197,10 @@
         stepEnd: document.getElementById('step-end'),
         stepTitle: document.getElementById('step-title'),
         stepNote: document.getElementById('step-note'),
+        stepDuration: document.getElementById('step-duration'),
+        stepMin: document.getElementById('step-min'),
+        stepLocked: document.getElementById('step-locked'),
+        stepSequence: document.getElementById('step-sequence'),
         btnCancelStep: document.getElementById('btn-cancel-step'),
         btnTheme: document.getElementById('btn-theme'),
         btnCopy: document.getElementById('btn-copy'),
@@ -220,6 +244,22 @@
         posterInputWarningMsg: document.getElementById('poster-input-warning-msg'),
         posterToggleSeconds: document.getElementById('poster-toggle-seconds'),
         posterToggleBlink: document.getElementById('poster-toggle-blink'),
+        posterRuntimeMode: document.getElementById('poster-runtime-mode'),
+        btnPosterGo: document.getElementById('btn-poster-go'),
+        btnPosterPause: document.getElementById('btn-poster-pause'),
+        btnPosterPlus1: document.getElementById('btn-poster-plus-1'),
+        btnPosterPlus5: document.getElementById('btn-poster-plus-5'),
+        btnPosterPass: document.getElementById('btn-poster-pass'),
+        posterNextChoice: document.getElementById('poster-next-choice'),
+        posterNextChoiceText: document.getElementById('poster-next-choice-text'),
+        btnPosterNextAuto: document.getElementById('btn-poster-next-auto'),
+        btnPosterNextGo: document.getElementById('btn-poster-next-go'),
+        posterCatchupPanel: document.getElementById('poster-catchup-panel'),
+        posterCatchupText: document.getElementById('poster-catchup-text'),
+        btnCatchupOne: document.getElementById('btn-catchup-one'),
+        btnCatchupDistribute: document.getElementById('btn-catchup-distribute'),
+        btnCatchupDelay: document.getElementById('btn-catchup-delay'),
+        btnCatchupIgnore: document.getElementById('btn-catchup-ignore'),
         eventModal: document.getElementById('event-modal'),
         eventModalTitle: document.getElementById('event-modal-title'),
         eventForm: document.getElementById('event-form'),
@@ -230,6 +270,7 @@
         inputEventEnd: document.getElementById('input-event-end'),
         inputEventLocation: document.getElementById('input-event-location'),
         inputEventDesc: document.getElementById('input-event-desc'),
+        inputEventMode: document.getElementById('input-event-mode'),
         inputEventBackground: document.getElementById('input-event-background'),
         inputEventBackgroundImage: document.getElementById('input-event-background-image'),
         eventBackgroundUploadWrap: document.getElementById('event-background-upload-wrap'),
@@ -238,6 +279,10 @@
         eventDraftStepId: document.getElementById('event-draft-step-id'),
         eventDraftStepStart: document.getElementById('event-draft-step-start'),
         eventDraftStepEnd: document.getElementById('event-draft-step-end'),
+        eventDraftStepDuration: document.getElementById('event-draft-step-duration'),
+        eventDraftStepMin: document.getElementById('event-draft-step-min'),
+        eventDraftStepLocked: document.getElementById('event-draft-step-locked'),
+        eventDraftStepSequence: document.getElementById('event-draft-step-sequence'),
         eventDraftStepTitle: document.getElementById('event-draft-step-title'),
         eventDraftStepNote: document.getElementById('event-draft-step-note'),
         btnEventDraftStepAdd: document.getElementById('btn-event-draft-step-add'),
@@ -578,11 +623,120 @@
         el.posterSecSep.classList.toggle('hidden', !p.showSeconds);
       }
 
+      function formatRuntimeTime(date) {
+        return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+      }
+
+      function distributeRemainingSteps(evt, fromMs, availableMs) {
+        if (!evt.steps?.length) return false;
+        const now = new Date(fromMs);
+        const remaining = evt.steps.filter(step => parseEventDateTime(evt.date, step.endTime) >= fromMs);
+        if (!remaining.length) return false;
+        const locked = remaining.filter(step => step.locked);
+        const flexible = remaining.filter(step => !step.locked);
+        let availableMinutes = Math.max(0, availableMs / 60000);
+        let lockedMinutes = locked.reduce((sum, step) => sum + (Number(step.duration) || 0), 0);
+        let flexibleMinutes = availableMinutes - lockedMinutes;
+        const minimumMinutes = flexible.reduce((sum, step) => sum + (Number(step.min) || 0), 0);
+        if (flexible.length && flexibleMinutes < minimumMinutes) {
+          flexible.forEach(step => { step.duration = Number(step.min) || 0; });
+          showToast('Minimums incompatibles : la fin prévue est ajustée.');
+        } else {
+          let pool = flexible.slice();
+          let poolAvailable = flexibleMinutes;
+          let changed = true;
+          while (pool.length && changed) {
+            changed = false;
+            const ratio = poolAvailable / pool.reduce((sum, step) => sum + (Number(step.duration) || 1), 0);
+            const short = pool.filter(step => (Number(step.duration) || 1) * ratio < (Number(step.min) || 0));
+            if (short.length) {
+              short.forEach(step => {
+                const minimum = Number(step.min) || 0;
+                step.duration = minimum;
+                poolAvailable -= minimum;
+              });
+              pool = pool.filter(step => !short.includes(step));
+              changed = short.length > 0;
+            } else {
+              pool.forEach(step => { step.duration = (Number(step.duration) || 1) * ratio; });
+              pool = [];
+            }
+          }
+        }
+        let cursor = new Date(fromMs);
+        remaining.forEach(step => {
+          const duration = Math.max(1, Number(step.duration) || 1);
+          step.startTime = formatRuntimeTime(cursor);
+          cursor = new Date(cursor.getTime() + duration * 60000);
+          step.endTime = formatRuntimeTime(cursor);
+        });
+        evt.endTime = formatRuntimeTime(cursor);
+        saveState();
+        renderAll();
+        return true;
+      }
+
+      function openCatchupChoice(evt, delayMs) {
+        runtimeCatchupPending = { delayMs };
+        el.posterCatchupPanel.classList.remove('hidden');
+        el.posterCatchupText.textContent = `Retard estimé : ${Math.ceil(delayMs / 60000)} min. Choisissez une solution.`;
+      }
+
+      function maybeOpenCatchup(evt, nowMs) {
+        if (runtimeCatchupPending) return;
+        const endMs = parseEventDateTime(evt.date, evt.endTime);
+        const remaining = evt.steps.filter(step => parseEventDateTime(evt.date, step.endTime) >= nowMs);
+        let remainingMinutes = 0;
+        remaining.forEach(step => {
+          const stepStart = parseEventDateTime(evt.date, step.startTime);
+          const stepEnd = parseEventDateTime(evt.date, step.endTime);
+          if (nowMs > stepStart && nowMs < stepEnd) {
+            remainingMinutes += Math.max(0, stepEnd - nowMs);
+          } else if (nowMs <= stepStart) {
+            remainingMinutes += (Number(step.duration) || 0) * 60000;
+          }
+        });
+        const delayMs = nowMs + remainingMinutes - endMs;
+        if (delayMs > 0) openCatchupChoice(evt, delayMs);
+      }
+
       // Mise à jour temps réel (chaque seconde)
       function tick() {
         const evt = getSelectedEvent();
         if (!evt) return;
-        const info = computePhase(evt, Date.now());
+        let effectiveNow = runtimeFrozenMs !== null ? runtimeFrozenMs : Date.now() + runtimeOffsetMs;
+        if (!runtimeStarted) {
+          const plannedStart = parseEventDateTime(evt.date, evt.startTime);
+          effectiveNow = plannedStart - 1;
+        }
+        const activeStepIndex = (evt.steps || []).findIndex(step =>
+          effectiveNow >= parseEventDateTime(evt.date, step.startTime) &&
+          effectiveNow < parseEventDateTime(evt.date, step.endTime)
+        );
+        if (evt.mode === 'REGIE' && activeStepIndex >= 0) {
+          const activeStep = evt.steps[activeStepIndex];
+          const remainingMs = parseEventDateTime(evt.date, activeStep.endTime) - effectiveNow;
+          const nextStep = evt.steps[activeStepIndex + 1];
+          if (remainingMs <= 120000 && remainingMs > 0 && nextStep && runtimeNextChoiceShownFor !== activeStep.id) {
+            runtimeNextChoiceShownFor = activeStep.id;
+            el.posterNextChoice.classList.remove('hidden');
+            el.posterNextChoiceText.textContent = `Étape suivante « ${nextStep.title} » : enchaîner en AUTO ou attendre votre GO ?`;
+          }
+        }
+        if (!runtimeHoldStepId) {
+          for (let i = 0; i < (evt.steps || []).length - 1; i++) {
+            const step = evt.steps[i];
+            if (evt.mode === 'REGIE' && step.sequence === 'GO' &&
+                effectiveNow >= parseEventDateTime(evt.date, step.endTime) &&
+                effectiveNow < parseEventDateTime(evt.date, evt.steps[i + 1].startTime) + 60000) {
+              runtimeHoldStepId = step.id;
+              runtimeHoldStartedAt = Date.now();
+              break;
+            }
+          }
+        }
+        const info = computePhase(evt, effectiveNow);
+        if (!runtimeStarted) info.phaseLabel = 'En attente du Go';
         const shouldBlink = info.isWarning && (state.settings.poster.blinkOnWarning !== false);
         const pct = Math.max(0, Math.min(100, info.progressPct));
 
@@ -626,6 +780,25 @@
           el.cdHours.textContent = String(hours).padStart(2, '0');
           el.cdMinutes.textContent = String(minutes).padStart(2, '0');
           el.cdSeconds.textContent = String(seconds).padStart(2, '0');
+          if (runtimeHoldStepId && runtimeHoldStartedAt !== null) {
+            const holdSec = Math.max(0, Math.floor((Date.now() - runtimeHoldStartedAt) / 1000));
+            el.countdownPhaseLabel.textContent = 'GO requis — étape en attente';
+            el.cdHours.textContent = `-${String(Math.floor(holdSec / 3600)).padStart(2, '0')}`;
+            el.cdMinutes.textContent = String(Math.floor((holdSec % 3600) / 60)).padStart(2, '0');
+            el.cdSeconds.textContent = String(holdSec % 60).padStart(2, '0');
+            el.countdownGrid.classList.add('text-rose-500');
+            if (el.posterView.classList.contains('is-active')) {
+              el.posterPhaseMessage.textContent = 'GO requis — étape en attente';
+              el.posterStatusText.textContent = 'En attente';
+              el.posterHours.textContent = `-${String(Math.floor(holdSec / 3600)).padStart(2, '0')}`;
+              el.posterMinutes.textContent = String(Math.floor((holdSec % 3600) / 60)).padStart(2, '0');
+              el.posterSeconds.textContent = String(holdSec % 60).padStart(2, '0');
+              el.posterCountdownWrap.classList.add('text-rose-500');
+            }
+          } else {
+            el.countdownGrid.classList.remove('text-rose-500');
+            if (el.posterView.classList.contains('is-active')) el.posterCountdownWrap.classList.remove('text-rose-500');
+          }
           el.cdDaysCard.classList.toggle('hidden', days === 0 && info.phase === 'during');
 
           // Effet clignotement sur la montre en vue principale
@@ -714,6 +887,9 @@
           el.posterThermalBar.style.width = '100%';
           el.posterThermalPercent.textContent = '100%';
         }
+        if (runtimeStarted && el.posterView.classList.contains('is-active') && evt.mode === 'REGIE') {
+          maybeOpenCatchup(evt, effectiveNow);
+        }
       }
 
       function renderAll() {
@@ -767,6 +943,10 @@
         el.eventDraftStepId.value = '';
         el.eventDraftStepStart.value = '';
         el.eventDraftStepEnd.value = '';
+        el.eventDraftStepDuration.value = '';
+        el.eventDraftStepMin.value = '0';
+        el.eventDraftStepLocked.checked = false;
+        el.eventDraftStepSequence.value = 'AUTO';
         el.eventDraftStepTitle.value = '';
         el.eventDraftStepNote.value = '';
         el.btnEventDraftStepAdd.textContent = "Ajouter l'étape";
@@ -783,6 +963,7 @@
             <div class="min-w-0 flex-1">
               <p class="text-sm font-medium text-slate-800 dark:text-slate-100">${escapeHtml(step.title)}</p>
               <p class="text-xs text-slate-500 dark:text-slate-400">${escapeHtml(step.startTime)} – ${escapeHtml(step.endTime)}</p>
+              <p class="text-xs text-slate-500 dark:text-slate-400">${escapeHtml(step.duration)} min • min ${escapeHtml(step.min)} • ${step.locked ? 'verrouillée' : 'flexible'} • ${escapeHtml(step.sequence)}</p>
               ${step.note ? `<p class="text-xs text-slate-500 dark:text-slate-400 truncate">${escapeHtml(step.note)}</p>` : ''}
             </div>
             <div class="flex gap-1">
@@ -798,15 +979,31 @@
         const endTime = el.eventDraftStepEnd.value;
         const title = el.eventDraftStepTitle.value.trim();
         const note = el.eventDraftStepNote.value.trim();
-        if (!startTime || !endTime || !title) {
-          showToast('Renseignez le début, la fin et le titre de l’étape.');
+        const duration = parseInt(el.eventDraftStepDuration.value, 10);
+        const min = parseInt(el.eventDraftStepMin.value, 10);
+        if (!startTime || !endTime || !title || !duration || duration < 1) {
+          showToast('Renseignez le début, la fin, la durée et le titre de l’étape.');
           return;
         }
+        if (!Number.isFinite(min) || min < 0 || min > duration) {
+          showToast('Le minimum doit être compris entre 0 et la durée.');
+          return;
+        }
+        const stepData = {
+          startTime,
+          endTime,
+          title,
+          note,
+          duration,
+          min,
+          locked: el.eventDraftStepLocked.checked,
+          sequence: el.eventDraftStepSequence.value === 'GO' ? 'GO' : 'AUTO'
+        };
         if (editingPendingStepId) {
           const step = pendingEventSteps.find(item => item.id === editingPendingStepId);
-          if (step) Object.assign(step, { startTime, endTime, title, note });
+          if (step) Object.assign(step, stepData);
         } else {
-          pendingEventSteps.push({ id: `draft-${Date.now()}`, startTime, endTime, title, note });
+          pendingEventSteps.push({ id: `draft-${Date.now()}`, ...stepData });
         }
         resetPendingStepForm();
         renderPendingSteps();
@@ -822,6 +1019,7 @@
           el.inputEventEnd.value = evt.endTime;
           el.inputEventLocation.value = evt.location || '';
           el.inputEventDesc.value = evt.description || '';
+          el.inputEventMode.value = evt.mode === 'REGIE' ? 'REGIE' : 'AUTO';
           if (evt.posterBackground && evt.posterBackground.kind === 'image') {
             el.inputEventBackground.value = 'custom';
             pendingEventBackgroundImage = evt.posterBackground.dataUrl;
@@ -829,7 +1027,13 @@
             el.inputEventBackground.value = typeof evt.posterBackground === 'string' ? evt.posterBackground : state.settings.poster.theme;
             pendingEventBackgroundImage = null;
           }
-          pendingEventSteps = (evt.steps || []).map(step => ({ ...step }));
+          pendingEventSteps = (evt.steps || []).map(step => ({
+            ...step,
+            duration: Number.isFinite(step.duration) ? step.duration : (intervalMinutes(step.startTime, step.endTime) || 1),
+            min: Number.isFinite(step.min) ? step.min : 0,
+            locked: Boolean(step.locked),
+            sequence: step.sequence === 'GO' ? 'GO' : 'AUTO'
+          }));
         } else {
           const today = new Date();
           el.eventModalTitle.textContent = 'Nouvel événement';
@@ -840,6 +1044,7 @@
           el.inputEventEnd.value = '12:00';
           el.inputEventLocation.value = '';
           el.inputEventDesc.value = '';
+          el.inputEventMode.value = 'AUTO';
           el.inputEventBackground.value = state.settings.poster.theme || 'night';
           pendingEventBackgroundImage = null;
           pendingEventSteps = [];
@@ -869,6 +1074,10 @@
           el.stepEnd.value = st.endTime;
           el.stepTitle.value = st.title;
           el.stepNote.value = st.note || '';
+          el.stepDuration.value = Number.isFinite(st.duration) ? st.duration : (intervalMinutes(st.startTime, st.endTime) || 1);
+          el.stepMin.value = Number.isFinite(st.min) ? st.min : 0;
+          el.stepLocked.checked = Boolean(st.locked);
+          el.stepSequence.value = st.sequence === 'GO' ? 'GO' : 'AUTO';
         } else {
           el.stepFormTitle.textContent = 'Nouvelle étape';
           el.stepId.value = '';
@@ -877,6 +1086,10 @@
           el.stepEnd.value = evt.endTime;
           el.stepTitle.value = '';
           el.stepNote.value = '';
+          el.stepDuration.value = '';
+          el.stepMin.value = '0';
+          el.stepLocked.checked = false;
+          el.stepSequence.value = 'AUTO';
         }
         el.stepTitle.focus();
       }
@@ -922,6 +1135,17 @@
           showToast('Créez d’abord un événement.');
           return;
         }
+        const evt = getSelectedEvent();
+        runtimeOffsetMs = 0;
+        runtimeFrozenMs = null;
+        runtimeStarted = evt.mode !== 'REGIE';
+        runtimeHoldStepId = null;
+        runtimeHoldStartedAt = null;
+        runtimeNextChoiceShownFor = null;
+        runtimeCatchupPending = null;
+        el.posterNextChoice.classList.add('hidden');
+        el.posterCatchupPanel.classList.add('hidden');
+        if (el.posterRuntimeMode) el.posterRuntimeMode.value = evt.mode === 'REGIE' ? 'REGIE' : 'AUTO';
         applyPosterPrefs();
         lastPosterValues = { minutes: null, seconds: null };
         el.posterView.classList.add('is-active');
@@ -997,6 +1221,10 @@
           el.eventDraftStepId.value = id;
           el.eventDraftStepStart.value = step.startTime;
           el.eventDraftStepEnd.value = step.endTime;
+          el.eventDraftStepDuration.value = step.duration;
+          el.eventDraftStepMin.value = step.min || 0;
+          el.eventDraftStepLocked.checked = Boolean(step.locked);
+          el.eventDraftStepSequence.value = step.sequence === 'GO' ? 'GO' : 'AUTO';
           el.eventDraftStepTitle.value = step.title;
           el.eventDraftStepNote.value = step.note || '';
           el.btnEventDraftStepAdd.textContent = "Modifier l'étape";
@@ -1012,6 +1240,20 @@
           showToast('Sélectionnez une image pour le fond.');
           return;
         }
+        const eventDuration = intervalMinutes(el.inputEventStart.value, el.inputEventEnd.value);
+        const stepsDuration = pendingEventSteps.reduce((sum, step) => sum + (Number(step.duration) || 0), 0);
+        if (eventDuration === null || eventDuration < 1) {
+          showToast('Les heures de début et de fin sont invalides.');
+          return;
+        }
+        if (pendingEventSteps.length === 0) {
+          showToast('Ajoutez au moins une étape.');
+          return;
+        }
+        if (stepsDuration !== eventDuration) {
+          showToast(`La somme des durées des étapes (${stepsDuration} min) doit égaler la durée de l’événement (${eventDuration} min).`);
+          return;
+        }
         const data = {
           title: el.inputEventTitle.value.trim(),
           date: el.inputEventDate.value,
@@ -1019,6 +1261,7 @@
           endTime: el.inputEventEnd.value,
           location: el.inputEventLocation.value.trim(),
           description: el.inputEventDesc.value.trim(),
+          mode: el.inputEventMode.value === 'REGIE' ? 'REGIE' : 'AUTO',
           posterBackground: backgroundChoice === 'custom'
             ? { kind: 'image', dataUrl: pendingEventBackgroundImage }
             : backgroundChoice,
@@ -1050,12 +1293,22 @@
         const evt = getSelectedEvent();
         if (!evt) return;
         const sid = el.stepId.value;
+        const duration = parseInt(el.stepDuration.value, 10);
+        const min = parseInt(el.stepMin.value, 10);
+        if (!duration || duration < 1 || !Number.isFinite(min) || min < 0 || min > duration) {
+          showToast('Vérifiez la durée et le minimum de l’étape.');
+          return;
+        }
         const newStep = {
           id: sid || `st-${Date.now()}`,
           startTime: el.stepStart.value,
           endTime: el.stepEnd.value,
           title: el.stepTitle.value.trim(),
-          note: el.stepNote.value.trim()
+          note: el.stepNote.value.trim(),
+          duration,
+          min,
+          locked: el.stepLocked.checked,
+          sequence: el.stepSequence.value === 'GO' ? 'GO' : 'AUTO'
         };
         if (sid) {
           const idx = evt.steps.findIndex(s => s.id === sid);
@@ -1103,6 +1356,156 @@
       el.btnPosterFullscreen.addEventListener('click', () => {
         if (!document.fullscreenElement) el.posterView.requestFullscreen?.().catch(() => {});
         else document.exitFullscreen?.().catch(() => {});
+      });
+      el.posterRuntimeMode.addEventListener('change', (e) => {
+        const evt = getSelectedEvent();
+        if (!evt) return;
+        evt.mode = e.target.value === 'REGIE' ? 'REGIE' : 'AUTO';
+        saveState();
+        runtimeOffsetMs = 0;
+        runtimeFrozenMs = null;
+        runtimeStarted = evt.mode !== 'REGIE';
+        runtimeHoldStepId = null;
+        runtimeHoldStartedAt = null;
+        runtimeNextChoiceShownFor = null;
+        tick();
+      });
+      el.btnPosterGo.addEventListener('click', () => {
+        const evt = getSelectedEvent();
+        if (!evt) return;
+        if (runtimeHoldStepId) {
+          const index = evt.steps.findIndex(step => step.id === runtimeHoldStepId);
+          const next = evt.steps[index + 1];
+          runtimeHoldStepId = null;
+          runtimeHoldStartedAt = null;
+          if (next) {
+            const nextStart = parseEventDateTime(evt.date, next.startTime);
+            if (runtimeFrozenMs !== null) runtimeFrozenMs = nextStart;
+            else runtimeOffsetMs = nextStart - Date.now();
+          }
+          tick();
+          maybeOpenCatchup(evt, runtimeFrozenMs !== null ? runtimeFrozenMs : Date.now() + runtimeOffsetMs);
+          return;
+        }
+        if (!runtimeStarted) {
+          const plannedStart = parseEventDateTime(evt.date, evt.startTime);
+          const now = Date.now();
+          runtimeOffsetMs = now < plannedStart ? plannedStart - now : 0;
+          const lateness = now - plannedStart;
+          if (lateness > 0) {
+            runtimeCatchupPending = { start: true, delayMs: lateness };
+            el.posterCatchupPanel.classList.remove('hidden');
+            el.posterCatchupText.textContent = `Démarrage en retard de ${Math.ceil(lateness / 60000)} min. Garder les durées ou répartir ?`;
+          }
+          runtimeStarted = true;
+        }
+        runtimeFrozenMs = null;
+        tick();
+      });
+      el.btnPosterNextAuto.addEventListener('click', () => {
+        const evt = getSelectedEvent();
+        if (!evt) return;
+        const current = evt.steps.find(step => step.id === runtimeNextChoiceShownFor);
+        const index = current ? evt.steps.indexOf(current) : -1;
+        if (index >= 0 && evt.steps[index + 1]) evt.steps[index + 1].sequence = 'AUTO';
+        el.posterNextChoice.classList.add('hidden');
+        saveState();
+      });
+      el.btnPosterNextGo.addEventListener('click', () => {
+        const evt = getSelectedEvent();
+        if (!evt) return;
+        const current = evt.steps.find(step => step.id === runtimeNextChoiceShownFor);
+        const index = current ? evt.steps.indexOf(current) : -1;
+        if (index >= 0 && evt.steps[index + 1]) evt.steps[index + 1].sequence = 'GO';
+        el.posterNextChoice.classList.add('hidden');
+        saveState();
+      });
+      el.btnPosterPause.addEventListener('click', () => {
+        if (runtimeFrozenMs === null) {
+          runtimeFrozenMs = Date.now() + runtimeOffsetMs;
+          el.btnPosterPause.textContent = 'Reprendre';
+        } else {
+          runtimeOffsetMs = runtimeFrozenMs - Date.now();
+          runtimeFrozenMs = null;
+          el.btnPosterPause.textContent = 'Pause';
+        }
+        tick();
+      });
+      el.btnPosterPlus1.addEventListener('click', () => {
+        if (runtimeFrozenMs !== null) runtimeFrozenMs += 60 * 1000;
+        else runtimeOffsetMs += 60 * 1000;
+        tick();
+      });
+      el.btnPosterPlus5.addEventListener('click', () => {
+        if (runtimeFrozenMs !== null) runtimeFrozenMs += 5 * 60 * 1000;
+        else runtimeOffsetMs += 5 * 60 * 1000;
+        tick();
+      });
+      el.btnPosterPass.addEventListener('click', () => {
+        const evt = getSelectedEvent();
+        if (!evt || !evt.steps?.length) return;
+        const now = runtimeFrozenMs !== null ? runtimeFrozenMs : Date.now() + runtimeOffsetMs;
+        const activeIndex = evt.steps.findIndex(step => {
+          const start = parseEventDateTime(evt.date, step.startTime);
+          const end = parseEventDateTime(evt.date, step.endTime);
+          return now >= start && now < end;
+        });
+        const step = activeIndex >= 0 ? evt.steps[activeIndex] : evt.steps[0];
+        const stepEnd = parseEventDateTime(evt.date, step.endTime);
+        const delta = stepEnd - (runtimeFrozenMs !== null ? runtimeFrozenMs : Date.now() + runtimeOffsetMs);
+        if (runtimeFrozenMs !== null) runtimeFrozenMs += delta;
+        else runtimeOffsetMs += delta;
+        tick();
+      });
+      el.btnCatchupOne.addEventListener('click', () => {
+        const evt = getSelectedEvent();
+        if (!evt) return;
+        const nowMs = runtimeFrozenMs !== null ? runtimeFrozenMs : Date.now() + runtimeOffsetMs;
+        const remaining = evt.steps.filter(step => parseEventDateTime(evt.date, step.endTime) >= nowMs);
+        const delayMs = runtimeCatchupPending?.delayMs || 0;
+        const target = remaining.find(step => !step.locked) || remaining[0];
+        if (target) {
+          const reductionMin = Math.max(0, (Number(target.duration) || 0) - (Number(target.min) || 0));
+          const reductionMs = Math.min(delayMs, reductionMin * 60000);
+          target.duration = Math.max(Number(target.min) || 0, (Number(target.duration) || 0) - reductionMs / 60000);
+          const reliquat = delayMs - reductionMs;
+          saveState();
+          renderAll();
+          showToast(reliquat > 0 ? `Reliquat à traiter : ${Math.ceil(reliquat / 60000)} min.` : 'Retard absorbé sur une étape.');
+        }
+        runtimeCatchupPending = null;
+        el.posterCatchupPanel.classList.add('hidden');
+        tick();
+      });
+      el.btnCatchupDistribute.addEventListener('click', () => {
+        const evt = getSelectedEvent();
+        if (!evt) return;
+        const nowMs = runtimeFrozenMs !== null ? runtimeFrozenMs : Date.now() + runtimeOffsetMs;
+        const plannedEnd = parseEventDateTime(evt.date, evt.endTime);
+        if (runtimeCatchupPending?.start) distributeRemainingSteps(evt, nowMs, plannedEnd - nowMs);
+        else distributeRemainingSteps(evt, nowMs, plannedEnd - nowMs);
+        runtimeCatchupPending = null;
+        el.posterCatchupPanel.classList.add('hidden');
+        tick();
+      });
+      el.btnCatchupDelay.addEventListener('click', () => {
+        const evt = getSelectedEvent();
+        if (!evt) return;
+        const delayMs = runtimeCatchupPending?.delayMs || 0;
+        const endMs = parseEventDateTime(evt.date, evt.endTime);
+        const delayedEnd = new Date(endMs + delayMs);
+        evt.endTime = formatRuntimeTime(delayedEnd);
+        saveState();
+        renderAll();
+        runtimeCatchupPending = null;
+        el.posterCatchupPanel.classList.add('hidden');
+        showToast(`Nouvelle heure de fin : ${evt.endTime}.`);
+        tick();
+      });
+      el.btnCatchupIgnore.addEventListener('click', () => {
+        runtimeCatchupPending = null;
+        el.posterCatchupPanel.classList.add('hidden');
+        tick();
       });
 
       el.posterSelectFont.addEventListener('change', (e) => { state.settings.poster.font = e.target.value; saveState(); applyPosterPrefs(); });

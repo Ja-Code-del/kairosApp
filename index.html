@@ -227,6 +227,25 @@
                   <label for="step-title" class="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Titre de l'étape *</label>
                   <input type="text" id="step-title" required placeholder="Ex : Keynote d'ouverture" class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
                 </div>
+                <div class="sm:col-span-3">
+                  <label for="step-duration" class="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Durée (min)</label>
+                  <input type="number" min="1" id="step-duration" class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-sm" />
+                </div>
+                <div class="sm:col-span-3">
+                  <label for="step-min" class="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Minimum (min)</label>
+                  <input type="number" min="0" id="step-min" value="0" class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-sm" />
+                </div>
+                <label class="sm:col-span-3 flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                  <input type="checkbox" id="step-locked" class="rounded" />
+                  Verrouillée
+                </label>
+                <div class="sm:col-span-3">
+                  <label for="step-sequence" class="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Enchaînement</label>
+                  <select id="step-sequence" class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-sm">
+                    <option value="AUTO">AUTO</option>
+                    <option value="GO">GO</option>
+                  </select>
+                </div>
                 <div class="sm:col-span-12">
                   <label for="step-note" class="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Intervenant / note (optionnel)</label>
                   <input type="text" id="step-note" placeholder="Ex : Animé par Camille — Hall principal" class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
@@ -349,6 +368,37 @@
         <span class="text-[10px] text-slate-400">H : masquer • Échap : quitter</span>
       </div>
 
+      <div class="space-y-2 pt-1 border-t border-white/10">
+        <label for="poster-runtime-mode" class="block text-slate-300 font-medium">Mode de déroulement</label>
+        <select id="poster-runtime-mode" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-800 border border-white/10 text-white text-xs">
+          <option value="AUTO">AUTO — à l'heure</option>
+          <option value="REGIE">RÉGIE — sur mon Go</option>
+        </select>
+        <div class="grid grid-cols-2 gap-2">
+          <button id="btn-poster-go" type="button" class="px-2 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold">GO</button>
+          <button id="btn-poster-pause" type="button" class="px-2 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-bold">Pause</button>
+          <button id="btn-poster-plus-1" type="button" class="px-2 py-2 rounded-lg bg-slate-700 hover:bg-slate-600">+1 min</button>
+          <button id="btn-poster-plus-5" type="button" class="px-2 py-2 rounded-lg bg-slate-700 hover:bg-slate-600">+5 min</button>
+          <button id="btn-poster-pass" type="button" class="col-span-2 px-2 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold">Passer l'étape</button>
+        </div>
+        <div id="poster-next-choice" class="hidden rounded-lg border border-amber-400/40 bg-amber-500/10 p-2 space-y-2">
+          <p id="poster-next-choice-text" class="text-[11px] text-amber-100"></p>
+          <div class="grid grid-cols-2 gap-2">
+            <button id="btn-poster-next-auto" type="button" class="px-2 py-1.5 rounded bg-slate-700 hover:bg-slate-600">AUTO</button>
+            <button id="btn-poster-next-go" type="button" class="px-2 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500">GO</button>
+          </div>
+        </div>
+        <div id="poster-catchup-panel" class="hidden rounded-lg border border-rose-400/40 bg-rose-500/10 p-2 space-y-2">
+          <p id="poster-catchup-text" class="text-[11px] text-rose-100"></p>
+          <div class="grid grid-cols-2 gap-2">
+            <button id="btn-catchup-one" type="button" class="px-2 py-1.5 rounded bg-slate-700 hover:bg-slate-600">Une étape</button>
+            <button id="btn-catchup-distribute" type="button" class="px-2 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500">Répartir</button>
+            <button id="btn-catchup-delay" type="button" class="px-2 py-1.5 rounded bg-amber-600 hover:bg-amber-500">Décaler</button>
+            <button id="btn-catchup-ignore" type="button" class="px-2 py-1.5 rounded bg-slate-700 hover:bg-slate-600">Ignorer</button>
+          </div>
+        </div>
+      </div>
+
       <div class="space-y-1">
         <label for="poster-select-font" class="block text-slate-300 font-medium">Police d'affichage</label>
         <select id="poster-select-font" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-800 border border-white/10 text-white text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500">
@@ -459,6 +509,14 @@
         </div>
 
         <div>
+          <label for="input-event-mode" class="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Mode de départ *</label>
+          <select id="input-event-mode" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-850 border border-slate-300 dark:border-slate-700 text-sm">
+            <option value="AUTO">Automatique à l'heure</option>
+            <option value="REGIE">Régie — démarrage sur mon Go</option>
+          </select>
+        </div>
+
+        <div>
           <label for="input-event-location" class="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Lieu (optionnel)</label>
           <input type="text" id="input-event-location" placeholder="Ex : Melun — Espace Saint-Jean" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-850 border border-slate-300 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
         </div>
@@ -502,6 +560,27 @@
               <div>
                 <label for="event-draft-step-end" class="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Fin</label>
                 <input type="time" id="event-draft-step-end" class="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-sm" />
+              </div>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div>
+                <label for="event-draft-step-duration" class="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Durée (min)</label>
+                <input type="number" min="1" id="event-draft-step-duration" class="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-sm" />
+              </div>
+              <div>
+                <label for="event-draft-step-min" class="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Minimum (min)</label>
+                <input type="number" min="0" id="event-draft-step-min" value="0" class="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-sm" />
+              </div>
+              <label class="flex items-end gap-2 pb-2 text-xs text-slate-600 dark:text-slate-300">
+                <input type="checkbox" id="event-draft-step-locked" class="rounded" />
+                Verrouillée
+              </label>
+              <div>
+                <label for="event-draft-step-sequence" class="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Enchaînement</label>
+                <select id="event-draft-step-sequence" class="w-full px-2 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs">
+                  <option value="AUTO">AUTO</option>
+                  <option value="GO">GO</option>
+                </select>
               </div>
             </div>
             <div>
