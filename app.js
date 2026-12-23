@@ -86,6 +86,7 @@
       let confirmCallback = null;
       let lastPosterValues = { minutes: null, seconds: null };
       let wakeLockSentinel = null;
+      let pendingEventBackgroundImage = null;
 
       async function acquirePosterWakeLock() {
         if (!('wakeLock' in navigator) || !el.posterView.classList.contains('is-active')) return;
@@ -227,6 +228,10 @@
         inputEventEnd: document.getElementById('input-event-end'),
         inputEventLocation: document.getElementById('input-event-location'),
         inputEventDesc: document.getElementById('input-event-desc'),
+        inputEventBackground: document.getElementById('input-event-background'),
+        inputEventBackgroundImage: document.getElementById('input-event-background-image'),
+        eventBackgroundUploadWrap: document.getElementById('event-background-upload-wrap'),
+        eventBackgroundPreview: document.getElementById('event-background-preview'),
         btnCloseModal: document.getElementById('btn-close-modal'),
         btnCancelModal: document.getElementById('btn-cancel-modal'),
         toast: document.getElementById('toast'),
@@ -533,13 +538,26 @@
         if (typeof p.blinkOnWarning !== 'boolean') p.blinkOnWarning = true;
 
         el.posterView.setAttribute('data-poster-font', p.font);
-        el.posterView.setAttribute('data-poster-theme', p.theme);
+        const evt = getSelectedEvent();
+        const eventBackground = evt && evt.posterBackground;
+        if (eventBackground && eventBackground.kind === 'image') {
+          el.posterView.setAttribute('data-poster-theme', 'night');
+          el.posterView.style.backgroundImage = `linear-gradient(rgba(2, 6, 23, 0.52), rgba(2, 6, 23, 0.52)), url("${eventBackground.dataUrl}")`;
+          el.posterView.style.backgroundSize = 'cover';
+          el.posterView.style.backgroundPosition = 'center';
+        } else {
+          const preset = typeof eventBackground === 'string' ? eventBackground : p.theme;
+          el.posterView.setAttribute('data-poster-theme', preset);
+          el.posterView.style.backgroundImage = '';
+          el.posterView.style.backgroundSize = '';
+          el.posterView.style.backgroundPosition = '';
+        }
         el.posterView.style.setProperty('--poster-font-scale', String(p.fontScale / 100));
 
         el.posterSelectFont.value = p.font;
         el.posterSelectAnim.value = p.anim;
         el.posterSelectTarget.value = p.animTarget;
-        el.posterSelectTheme.value = p.theme;
+        el.posterSelectTheme.value = typeof eventBackground === 'string' ? eventBackground : p.theme;
         el.posterRangeFontSize.value = String(p.fontScale);
         el.posterFontSizeValue.textContent = `${p.fontScale}%`;
         el.posterToggleSeconds.checked = p.showSeconds;
@@ -697,6 +715,44 @@
       }
 
       // Modale Événement (Créer / Modifier)
+      function updateEventBackgroundControls() {
+        const custom = el.inputEventBackground.value === 'custom';
+        el.eventBackgroundUploadWrap.classList.toggle('hidden', !custom);
+        if (!custom) {
+          el.eventBackgroundPreview.classList.add('hidden');
+          el.eventBackgroundPreview.style.backgroundImage = '';
+        } else if (pendingEventBackgroundImage) {
+          el.eventBackgroundPreview.classList.remove('hidden');
+          el.eventBackgroundPreview.style.backgroundImage = `url("${pendingEventBackgroundImage}")`;
+        }
+      }
+
+      function compressEventBackground(file) {
+        return new Promise((resolve, reject) => {
+          if (!file || !file.type.startsWith('image/')) {
+            reject(new Error('Veuillez sélectionner une image.'));
+            return;
+          }
+          const reader = new FileReader();
+          reader.onload = () => {
+            const image = new Image();
+            image.onload = () => {
+              const maxSize = 1600;
+              const scale = Math.min(1, maxSize / Math.max(image.width, image.height));
+              const canvas = document.createElement('canvas');
+              canvas.width = Math.max(1, Math.round(image.width * scale));
+              canvas.height = Math.max(1, Math.round(image.height * scale));
+              canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+              resolve(canvas.toDataURL('image/jpeg', 0.82));
+            };
+            image.onerror = () => reject(new Error('Image illisible.'));
+            image.src = reader.result;
+          };
+          reader.onerror = () => reject(new Error('Lecture de l’image impossible.'));
+          reader.readAsDataURL(file);
+        });
+      }
+
       function openEventModal(evt = null) {
         if (evt) {
           el.eventModalTitle.textContent = 'Modifier l’événement';
@@ -707,6 +763,13 @@
           el.inputEventEnd.value = evt.endTime;
           el.inputEventLocation.value = evt.location || '';
           el.inputEventDesc.value = evt.description || '';
+          if (evt.posterBackground && evt.posterBackground.kind === 'image') {
+            el.inputEventBackground.value = 'custom';
+            pendingEventBackgroundImage = evt.posterBackground.dataUrl;
+          } else {
+            el.inputEventBackground.value = typeof evt.posterBackground === 'string' ? evt.posterBackground : state.settings.poster.theme;
+            pendingEventBackgroundImage = null;
+          }
         } else {
           const today = new Date();
           el.eventModalTitle.textContent = 'Nouvel événement';
@@ -717,7 +780,11 @@
           el.inputEventEnd.value = '12:00';
           el.inputEventLocation.value = '';
           el.inputEventDesc.value = '';
+          el.inputEventBackground.value = state.settings.poster.theme || 'night';
+          pendingEventBackgroundImage = null;
         }
+        el.inputEventBackgroundImage.value = '';
+        updateEventBackgroundControls();
         el.eventModal.classList.remove('hidden');
         el.eventModal.classList.add('flex');
         el.inputEventTitle.focus();
@@ -839,17 +906,36 @@
       el.btnCloseModal.addEventListener('click', closeEventModal);
       el.btnCancelModal.addEventListener('click', closeEventModal);
       el.eventModal.addEventListener('click', (e) => { if (e.target === el.eventModal) closeEventModal(); });
+      el.inputEventBackground.addEventListener('change', updateEventBackgroundControls);
+      el.inputEventBackgroundImage.addEventListener('change', async (e) => {
+        try {
+          pendingEventBackgroundImage = await compressEventBackground(e.target.files[0]);
+          updateEventBackgroundControls();
+        } catch (err) {
+          pendingEventBackgroundImage = null;
+          updateEventBackgroundControls();
+          showToast(err.message);
+        }
+      });
 
       el.eventForm.addEventListener('submit', (e) => {
         e.preventDefault();
         const id = el.editEventId.value;
+        const backgroundChoice = el.inputEventBackground.value;
+        if (backgroundChoice === 'custom' && !pendingEventBackgroundImage) {
+          showToast('Sélectionnez une image pour le fond.');
+          return;
+        }
         const data = {
           title: el.inputEventTitle.value.trim(),
           date: el.inputEventDate.value,
           startTime: el.inputEventStart.value,
           endTime: el.inputEventEnd.value,
           location: el.inputEventLocation.value.trim(),
-          description: el.inputEventDesc.value.trim()
+          description: el.inputEventDesc.value.trim(),
+          posterBackground: backgroundChoice === 'custom'
+            ? { kind: 'image', dataUrl: pendingEventBackgroundImage }
+            : backgroundChoice
         };
         if (id) {
           const idx = state.events.findIndex(x => x.id === id);

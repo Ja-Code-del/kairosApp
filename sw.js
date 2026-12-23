@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'kairos-v2';
+const CACHE_VERSION = 'kairos-v3';
 const APP_SHELL = [
   './',
   './index.html',
