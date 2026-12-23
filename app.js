@@ -87,6 +87,8 @@
       let lastPosterValues = { minutes: null, seconds: null };
       let wakeLockSentinel = null;
       let pendingEventBackgroundImage = null;
+      let pendingEventSteps = [];
+      let editingPendingStepId = null;
 
       async function acquirePosterWakeLock() {
         if (!('wakeLock' in navigator) || !el.posterView.classList.contains('is-active')) return;
@@ -232,6 +234,13 @@
         inputEventBackgroundImage: document.getElementById('input-event-background-image'),
         eventBackgroundUploadWrap: document.getElementById('event-background-upload-wrap'),
         eventBackgroundPreview: document.getElementById('event-background-preview'),
+        eventDraftSteps: document.getElementById('event-draft-steps'),
+        eventDraftStepId: document.getElementById('event-draft-step-id'),
+        eventDraftStepStart: document.getElementById('event-draft-step-start'),
+        eventDraftStepEnd: document.getElementById('event-draft-step-end'),
+        eventDraftStepTitle: document.getElementById('event-draft-step-title'),
+        eventDraftStepNote: document.getElementById('event-draft-step-note'),
+        btnEventDraftStepAdd: document.getElementById('btn-event-draft-step-add'),
         btnCloseModal: document.getElementById('btn-close-modal'),
         btnCancelModal: document.getElementById('btn-cancel-modal'),
         toast: document.getElementById('toast'),
@@ -753,6 +762,56 @@
         });
       }
 
+      function resetPendingStepForm() {
+        editingPendingStepId = null;
+        el.eventDraftStepId.value = '';
+        el.eventDraftStepStart.value = '';
+        el.eventDraftStepEnd.value = '';
+        el.eventDraftStepTitle.value = '';
+        el.eventDraftStepNote.value = '';
+        el.btnEventDraftStepAdd.textContent = "Ajouter l'étape";
+      }
+
+      function renderPendingSteps() {
+        if (!pendingEventSteps.length) {
+          el.eventDraftSteps.innerHTML = '<p class="text-xs text-slate-500 dark:text-slate-400">Aucune étape ajoutée.</p>';
+          return;
+        }
+        el.eventDraftSteps.innerHTML = pendingEventSteps.map((step, index) => `
+          <div class="flex items-start gap-3 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2.5">
+            <span class="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 text-xs font-bold">${index + 1}</span>
+            <div class="min-w-0 flex-1">
+              <p class="text-sm font-medium text-slate-800 dark:text-slate-100">${escapeHtml(step.title)}</p>
+              <p class="text-xs text-slate-500 dark:text-slate-400">${escapeHtml(step.startTime)} – ${escapeHtml(step.endTime)}</p>
+              ${step.note ? `<p class="text-xs text-slate-500 dark:text-slate-400 truncate">${escapeHtml(step.note)}</p>` : ''}
+            </div>
+            <div class="flex gap-1">
+              <button type="button" data-draft-step-action="edit" data-draft-step-id="${escapeHtml(step.id)}" class="px-2 py-1 rounded-lg text-xs text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950">Modifier</button>
+              <button type="button" data-draft-step-action="delete" data-draft-step-id="${escapeHtml(step.id)}" class="px-2 py-1 rounded-lg text-xs text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950">Supprimer</button>
+            </div>
+          </div>
+        `).join('');
+      }
+
+      function savePendingStep() {
+        const startTime = el.eventDraftStepStart.value;
+        const endTime = el.eventDraftStepEnd.value;
+        const title = el.eventDraftStepTitle.value.trim();
+        const note = el.eventDraftStepNote.value.trim();
+        if (!startTime || !endTime || !title) {
+          showToast('Renseignez le début, la fin et le titre de l’étape.');
+          return;
+        }
+        if (editingPendingStepId) {
+          const step = pendingEventSteps.find(item => item.id === editingPendingStepId);
+          if (step) Object.assign(step, { startTime, endTime, title, note });
+        } else {
+          pendingEventSteps.push({ id: `draft-${Date.now()}`, startTime, endTime, title, note });
+        }
+        resetPendingStepForm();
+        renderPendingSteps();
+      }
+
       function openEventModal(evt = null) {
         if (evt) {
           el.eventModalTitle.textContent = 'Modifier l’événement';
@@ -770,6 +829,7 @@
             el.inputEventBackground.value = typeof evt.posterBackground === 'string' ? evt.posterBackground : state.settings.poster.theme;
             pendingEventBackgroundImage = null;
           }
+          pendingEventSteps = (evt.steps || []).map(step => ({ ...step }));
         } else {
           const today = new Date();
           el.eventModalTitle.textContent = 'Nouvel événement';
@@ -782,7 +842,10 @@
           el.inputEventDesc.value = '';
           el.inputEventBackground.value = state.settings.poster.theme || 'night';
           pendingEventBackgroundImage = null;
+          pendingEventSteps = [];
         }
+        resetPendingStepForm();
+        renderPendingSteps();
         el.inputEventBackgroundImage.value = '';
         updateEventBackgroundControls();
         el.eventModal.classList.remove('hidden');
@@ -917,6 +980,29 @@
           showToast(err.message);
         }
       });
+      el.btnEventDraftStepAdd.addEventListener('click', savePendingStep);
+      el.eventDraftSteps.addEventListener('click', (e) => {
+        const button = e.target.closest('[data-draft-step-action]');
+        if (!button) return;
+        const id = button.getAttribute('data-draft-step-id');
+        const action = button.getAttribute('data-draft-step-action');
+        if (action === 'delete') {
+          pendingEventSteps = pendingEventSteps.filter(step => step.id !== id);
+          if (editingPendingStepId === id) resetPendingStepForm();
+          renderPendingSteps();
+        } else if (action === 'edit') {
+          const step = pendingEventSteps.find(item => item.id === id);
+          if (!step) return;
+          editingPendingStepId = id;
+          el.eventDraftStepId.value = id;
+          el.eventDraftStepStart.value = step.startTime;
+          el.eventDraftStepEnd.value = step.endTime;
+          el.eventDraftStepTitle.value = step.title;
+          el.eventDraftStepNote.value = step.note || '';
+          el.btnEventDraftStepAdd.textContent = "Modifier l'étape";
+          el.eventDraftStepTitle.focus();
+        }
+      });
 
       el.eventForm.addEventListener('submit', (e) => {
         e.preventDefault();
@@ -935,14 +1021,15 @@
           description: el.inputEventDesc.value.trim(),
           posterBackground: backgroundChoice === 'custom'
             ? { kind: 'image', dataUrl: pendingEventBackgroundImage }
-            : backgroundChoice
+            : backgroundChoice,
+          steps: pendingEventSteps.map(step => ({ ...step }))
         };
         if (id) {
           const idx = state.events.findIndex(x => x.id === id);
           if (idx !== -1) state.events[idx] = { ...state.events[idx], ...data };
           showToast('Événement mis à jour.');
         } else {
-          const newEvt = { id: `evt-${Date.now()}`, ...data, steps: [] };
+          const newEvt = { id: `evt-${Date.now()}`, ...data };
           state.events.unshift(newEvt);
           state.selectedEventId = newEvt.id;
           showToast('Nouvel événement ajouté.');
