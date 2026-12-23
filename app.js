@@ -85,6 +85,29 @@
       let state = loadState();
       let confirmCallback = null;
       let lastPosterValues = { minutes: null, seconds: null };
+      let wakeLockSentinel = null;
+
+      async function acquirePosterWakeLock() {
+        if (!('wakeLock' in navigator) || !el.posterView.classList.contains('is-active')) return;
+        try {
+          wakeLockSentinel = await navigator.wakeLock.request('screen');
+          wakeLockSentinel.addEventListener('release', () => {
+            wakeLockSentinel = null;
+          });
+        } catch (err) {
+          console.warn('Wake Lock indisponible:', err);
+        }
+      }
+
+      async function releasePosterWakeLock() {
+        if (!wakeLockSentinel) return;
+        try {
+          await wakeLockSentinel.release();
+        } catch (err) {
+          console.warn('Impossible de libérer Wake Lock:', err);
+        }
+        wakeLockSentinel = null;
+      }
 
       function loadState() {
         try {
@@ -775,11 +798,13 @@
         el.posterView.setAttribute('aria-hidden', 'false');
         document.body.style.overflow = 'hidden';
         tick();
+        acquirePosterWakeLock();
       }
       function closePosterView() {
         el.posterView.classList.remove('is-active');
         el.posterView.setAttribute('aria-hidden', 'true');
         document.body.style.overflow = '';
+        releasePosterWakeLock();
         if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
       }
 
@@ -923,6 +948,22 @@
         if (!el.posterView.classList.contains('is-active')) return;
         if (e.key === 'Escape') closePosterView();
         else if (e.key === 'h' || e.key === 'H') el.posterControlsPanel.classList.toggle('is-hidden');
+      });
+
+      document.addEventListener('visibilitychange', () => {
+        tick();
+        renderEventsList();
+        renderTimeline();
+        if (document.visibilityState === 'visible' && el.posterView.classList.contains('is-active')) {
+          acquirePosterWakeLock();
+        }
+      });
+
+      window.addEventListener('pageshow', () => {
+        tick();
+        if (document.visibilityState === 'visible' && el.posterView.classList.contains('is-active')) {
+          acquirePosterWakeLock();
+        }
       });
 
       el.btnResetApp.addEventListener('click', () => {
