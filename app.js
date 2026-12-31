@@ -268,6 +268,7 @@
         inputEventDate: document.getElementById('input-event-date'),
         inputEventStart: document.getElementById('input-event-start'),
         inputEventEnd: document.getElementById('input-event-end'),
+        eventDurationDisplay: document.getElementById('event-duration-display'),
         inputEventLocation: document.getElementById('input-event-location'),
         inputEventDesc: document.getElementById('input-event-desc'),
         inputEventMode: document.getElementById('input-event-mode'),
@@ -952,6 +953,42 @@
         el.btnEventDraftStepAdd.textContent = "Ajouter l'étape";
       }
 
+      function updateEventDurationDisplay() {
+        const duration = intervalMinutes(el.inputEventStart.value, el.inputEventEnd.value);
+        if (duration === null || duration < 1) {
+          el.eventDurationDisplay.textContent = 'Durée de l’événement : —';
+          return;
+        }
+        const hours = Math.floor(duration / 60);
+        const minutes = duration % 60;
+        const formattedDuration = [
+          hours ? `${hours} h` : '',
+          minutes ? `${minutes} min` : ''
+        ].filter(Boolean).join(' ');
+        el.eventDurationDisplay.textContent = `Durée de l’événement : ${formattedDuration}`;
+      }
+
+      function updateEventEndFromPendingSteps() {
+        if (!pendingEventSteps.length) return;
+        const startMinutes = timeToMinutes(el.inputEventStart.value);
+        if (startMinutes === null) return;
+        const latestEnd = pendingEventSteps.reduce((latest, step) => {
+          const duration = intervalMinutes(el.inputEventStart.value, step.endTime);
+          return duration !== null && (latest === null || duration > latest.duration)
+            ? { duration, endTime: step.endTime }
+            : latest;
+        }, null);
+        if (latestEnd && latestEnd.duration > 0) {
+          el.inputEventEnd.value = latestEnd.endTime;
+          updateEventDurationDisplay();
+        }
+      }
+
+      function updatePendingStepDuration() {
+        const duration = intervalMinutes(el.eventDraftStepStart.value, el.eventDraftStepEnd.value);
+        el.eventDraftStepDuration.value = duration !== null && duration > 0 ? duration : '';
+      }
+
       function renderPendingSteps() {
         if (!pendingEventSteps.length) {
           el.eventDraftSteps.innerHTML = '<p class="text-xs text-slate-500 dark:text-slate-400">Aucune étape ajoutée.</p>';
@@ -979,10 +1016,11 @@
         const endTime = el.eventDraftStepEnd.value;
         const title = el.eventDraftStepTitle.value.trim();
         const note = el.eventDraftStepNote.value.trim();
-        const duration = parseInt(el.eventDraftStepDuration.value, 10);
+        const scheduledDuration = intervalMinutes(startTime, endTime);
+        const duration = parseInt(el.eventDraftStepDuration.value, 10) || scheduledDuration;
         const min = parseInt(el.eventDraftStepMin.value, 10);
-        if (!startTime || !endTime || !title || !duration || duration < 1) {
-          showToast('Renseignez le début, la fin, la durée et le titre de l’étape.');
+        if (!startTime || !endTime || scheduledDuration === null || scheduledDuration < 1 || !title || !duration || duration < 1) {
+          showToast('Vérifiez les horaires et renseignez le titre de l’étape.');
           return;
         }
         if (!Number.isFinite(min) || min < 0 || min > duration) {
@@ -1006,6 +1044,7 @@
           pendingEventSteps.push({ id: `draft-${Date.now()}`, ...stepData });
         }
         resetPendingStepForm();
+        updateEventEndFromPendingSteps();
         renderPendingSteps();
       }
 
@@ -1055,6 +1094,7 @@
         updateEventBackgroundControls();
         el.eventModal.classList.remove('hidden');
         el.eventModal.classList.add('flex');
+        updateEventDurationDisplay();
         el.inputEventTitle.focus();
       }
       function closeEventModal() {
@@ -1194,6 +1234,15 @@
       el.btnCancelModal.addEventListener('click', closeEventModal);
       el.eventModal.addEventListener('click', (e) => { if (e.target === el.eventModal) closeEventModal(); });
       el.inputEventBackground.addEventListener('change', updateEventBackgroundControls);
+      el.inputEventStart.addEventListener('input', () => {
+        updateEventEndFromPendingSteps();
+        updateEventDurationDisplay();
+      });
+      el.inputEventEnd.addEventListener('input', updateEventDurationDisplay);
+      el.eventDraftStepStart.addEventListener('input', updatePendingStepDuration);
+      el.eventDraftStepStart.addEventListener('change', updatePendingStepDuration);
+      el.eventDraftStepEnd.addEventListener('input', updatePendingStepDuration);
+      el.eventDraftStepEnd.addEventListener('change', updatePendingStepDuration);
       el.inputEventBackgroundImage.addEventListener('change', async (e) => {
         try {
           pendingEventBackgroundImage = await compressEventBackground(e.target.files[0]);
@@ -1213,6 +1262,7 @@
         if (action === 'delete') {
           pendingEventSteps = pendingEventSteps.filter(step => step.id !== id);
           if (editingPendingStepId === id) resetPendingStepForm();
+          updateEventEndFromPendingSteps();
           renderPendingSteps();
         } else if (action === 'edit') {
           const step = pendingEventSteps.find(item => item.id === id);
@@ -1241,17 +1291,12 @@
           return;
         }
         const eventDuration = intervalMinutes(el.inputEventStart.value, el.inputEventEnd.value);
-        const stepsDuration = pendingEventSteps.reduce((sum, step) => sum + (Number(step.duration) || 0), 0);
         if (eventDuration === null || eventDuration < 1) {
           showToast('Les heures de début et de fin sont invalides.');
           return;
         }
         if (pendingEventSteps.length === 0) {
           showToast('Ajoutez au moins une étape.');
-          return;
-        }
-        if (stepsDuration !== eventDuration) {
-          showToast(`La somme des durées des étapes (${stepsDuration} min) doit égaler la durée de l’événement (${eventDuration} min).`);
           return;
         }
         const data = {
