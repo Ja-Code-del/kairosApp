@@ -11,8 +11,27 @@
       function toTimeStr(d) {
         return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
       }
-      function parseEventDateTime(dateStr, timeStr) {
-        return new Date(`${dateStr}T${timeStr}:00`).getTime();
+      function parseEventDateTime(dateStr, timeStr, referenceTimeStr = null) {
+        const date = new Date(`${dateStr}T${timeStr}:00`);
+        if (Number.isNaN(date.getTime())) return NaN;
+        const time = timeToMinutes(timeStr);
+        const referenceTime = referenceTimeStr ? timeToMinutes(referenceTimeStr) : null;
+        if (time !== null && referenceTime !== null && time < referenceTime) {
+          date.setDate(date.getDate() + 1);
+        }
+        return date.getTime();
+      }
+      function eventStartMs(evt) {
+        return parseEventDateTime(evt.date, evt.startTime);
+      }
+      function eventEndMs(evt) {
+        return parseEventDateTime(evt.date, evt.endTime, evt.startTime);
+      }
+      function stepStartMs(evt, step) {
+        return parseEventDateTime(evt.date, step.startTime, evt.startTime);
+      }
+      function stepEndMs(evt, step) {
+        return parseEventDateTime(evt.date, step.endTime, step.startTime);
       }
       function escapeHtml(str) {
         return String(str || '')
@@ -338,8 +357,8 @@
 
       // Calcul du statut global d'un événement
       function getEventStatus(evt, nowMs = Date.now()) {
-        const start = parseEventDateTime(evt.date, evt.startTime);
-        const end = parseEventDateTime(evt.date, evt.endTime);
+        const start = eventStartMs(evt);
+        const end = eventEndMs(evt);
         if (nowMs < start) return 'upcoming';
         if (nowMs >= start && nowMs <= end) return 'live';
         return 'finished';
@@ -351,10 +370,41 @@
         return new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }).format(dt);
       }
 
+      function formatEventTimeRange(evt) {
+        const endDate = toDateStr(new Date(eventEndMs(evt)));
+        const endDateLabel = endDate !== evt.date ? ` (${formatDateShortFR(endDate)})` : '';
+        return `${evt.startTime} – ${evt.endTime}${endDateLabel}`;
+      }
+
+      function formatEventSchedule(evt) {
+        const endDate = toDateStr(new Date(eventEndMs(evt)));
+        const dateRange = endDate !== evt.date
+          ? `${formatDateShortFR(evt.date)} ${evt.startTime} – ${formatDateShortFR(endDate)} ${evt.endTime}`
+          : `${formatDateShortFR(evt.date)} • ${evt.startTime} – ${evt.endTime}`;
+        return dateRange;
+      }
+
+      function formatStepEndLabel(evt, step) {
+        const endDate = toDateStr(new Date(stepEndMs(evt, step)));
+        const startDate = toDateStr(new Date(stepStartMs(evt, step)));
+        const dateLabel = endDate !== startDate ? ` (${formatDateShortFR(endDate)})` : '';
+        return `→ ${step.endTime}${dateLabel}`;
+      }
+
+      function formatStepStartLabel(evt, step) {
+        const startDate = toDateStr(new Date(stepStartMs(evt, step)));
+        const dateLabel = startDate !== evt.date ? ` (${formatDateShortFR(startDate)})` : '';
+        return `${step.startTime}${dateLabel}`;
+      }
+
+      function formatStepTimeRange(evt, step) {
+        return `${formatStepStartLabel(evt, step)} – ${formatStepEndLabel(evt, step).replace('→ ', '')}`;
+      }
+
       // Calcul intelligent des 3 phases + transition pour l'événement actif
       function computePhase(evt, nowMs = Date.now()) {
-        const startMs = parseEventDateTime(evt.date, evt.startTime);
-        const endMs = parseEventDateTime(evt.date, evt.endTime);
+        const startMs = eventStartMs(evt);
+        const endMs = eventEndMs(evt);
         const warningMs = (state.settings.warningThresholdSec || 120) * 1000;
         const steps = Array.isArray(evt.steps) ? evt.steps : [];
 
@@ -379,7 +429,7 @@
             phase: 'finished',
             badge: 'Terminé',
             phaseLabel: 'Programme terminé',
-            stepRange: `${evt.startTime} – ${evt.endTime}`,
+            stepRange: formatEventTimeRange(evt),
             remainingMs: 0,
             progressPct: 100,
             isWarning: false,
@@ -391,8 +441,8 @@
         // Phase 2 : Pendant l'événement -> recherche de l'étape active
         for (let i = 0; i < steps.length; i++) {
           const st = steps[i];
-          const sStart = parseEventDateTime(evt.date, st.startTime);
-          const sEnd = parseEventDateTime(evt.date, st.endTime);
+          const sStart = stepStartMs(evt, st);
+          const sEnd = stepEndMs(evt, st);
           if (nowMs >= sStart && nowMs < sEnd) {
             const rem = sEnd - nowMs;
             const total = Math.max(1, sEnd - sStart);
@@ -400,7 +450,7 @@
               phase: 'during',
               badge: 'En cours',
               phaseLabel: `Étape en cours : ${st.title}`,
-              stepRange: `${st.startTime} – ${st.endTime}`,
+              stepRange: formatStepTimeRange(evt, st),
               remainingMs: rem,
               progressPct: Math.min(100, Math.max(0, Math.round(((nowMs - sStart) / total) * 100))),
               isWarning: rem <= warningMs,
@@ -411,15 +461,15 @@
         }
 
         // Entre deux étapes : trouver la prochaine étape
-        const nextUpcoming = steps.find(st => parseEventDateTime(evt.date, st.startTime) > nowMs) || null;
+        const nextUpcoming = steps.find(st => stepStartMs(evt, st) > nowMs) || null;
         if (nextUpcoming) {
-          const nStart = parseEventDateTime(evt.date, nextUpcoming.startTime);
+          const nStart = stepStartMs(evt, nextUpcoming);
           const rem = nStart - nowMs;
           return {
             phase: 'during',
             badge: 'En cours',
             phaseLabel: `Prochaine étape dans : ${nextUpcoming.title}`,
-            stepRange: `Reprise à ${nextUpcoming.startTime}`,
+            stepRange: `Reprise à ${formatStepStartLabel(evt, nextUpcoming)}`,
             remainingMs: rem,
             progressPct: Math.min(100, Math.max(0, Math.round(((nowMs - startMs) / Math.max(1, endMs - startMs)) * 100))),
             isWarning: rem <= warningMs,
@@ -434,7 +484,7 @@
           phase: 'during',
           badge: 'En cours',
           phaseLabel: 'Temps restant avant la fin du programme',
-          stepRange: `${evt.startTime} – ${evt.endTime}`,
+          stepRange: formatEventTimeRange(evt),
           remainingMs: rem,
           progressPct: Math.min(100, Math.max(0, Math.round(((nowMs - startMs) / Math.max(1, endMs - startMs)) * 100))),
           isWarning: rem <= warningMs,
@@ -475,7 +525,7 @@
                 <span class="shrink-0 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide ${badgeClass}">${badgeText}</span>
               </div>
               <div class="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                <span>${formatDateShortFR(evt.date)} • ${escapeHtml(evt.startTime)}–${escapeHtml(evt.endTime)}</span>
+                <span>${escapeHtml(formatEventSchedule(evt))}</span>
                 <span>${stepCount} étape${stepCount > 1 ? 's' : ''}</span>
               </div>
             </button>
@@ -495,7 +545,7 @@
         el.activeWorkspace.classList.remove('hidden');
 
         el.eventTitleDisplay.textContent = evt.title;
-        el.eventScheduleDisplay.textContent = `${formatDateShortFR(evt.date)} • ${evt.startTime} – ${evt.endTime}`;
+        el.eventScheduleDisplay.textContent = formatEventSchedule(evt);
         if (evt.location) {
           el.eventLocationDisplay.classList.remove('hidden');
           el.eventLocationDisplay.innerHTML = `<svg class="w-4 h-4 text-slate-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/></svg><span>${escapeHtml(evt.location)}</span>`;
@@ -524,8 +574,8 @@
         }
 
         el.timelineContainer.innerHTML = steps.map((st, idx) => {
-          const sStart = parseEventDateTime(evt.date, st.startTime);
-          const sEnd = parseEventDateTime(evt.date, st.endTime);
+          const sStart = stepStartMs(evt, st);
+          const sEnd = stepEndMs(evt, st);
 
           let badge = `<span class="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">À venir</span>`;
           let cardClass = 'bg-slate-50/70 dark:bg-slate-850/60 border-slate-200/70 dark:border-slate-800';
@@ -550,8 +600,8 @@
           return `
             <div class="group flex items-start gap-3 sm:gap-4 rounded-2xl border p-4 transition ${cardClass}">
               <div class="w-24 shrink-0 pt-0.5 text-right tabular-nums">
-                <div class="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100">${escapeHtml(st.startTime)}</div>
-                <div class="text-[11px] text-slate-400">→ ${escapeHtml(st.endTime)}</div>
+                <div class="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100">${escapeHtml(formatStepStartLabel(evt, st))}</div>
+                <div class="text-[11px] text-slate-400">${escapeHtml(formatStepEndLabel(evt, st))}</div>
               </div>
               <div class="flex flex-col items-center self-stretch pt-1.5">
                 <span class="w-2.5 h-2.5 rounded-full shrink-0 ${dotClass}"></span>
@@ -631,7 +681,7 @@
       function distributeRemainingSteps(evt, fromMs, availableMs) {
         if (!evt.steps?.length) return false;
         const now = new Date(fromMs);
-        const remaining = evt.steps.filter(step => parseEventDateTime(evt.date, step.endTime) >= fromMs);
+        const remaining = evt.steps.filter(step => stepEndMs(evt, step) >= fromMs);
         if (!remaining.length) return false;
         const locked = remaining.filter(step => step.locked);
         const flexible = remaining.filter(step => !step.locked);
@@ -685,12 +735,12 @@
 
       function maybeOpenCatchup(evt, nowMs) {
         if (runtimeCatchupPending) return;
-        const endMs = parseEventDateTime(evt.date, evt.endTime);
-        const remaining = evt.steps.filter(step => parseEventDateTime(evt.date, step.endTime) >= nowMs);
+        const endMs = eventEndMs(evt);
+        const remaining = evt.steps.filter(step => stepEndMs(evt, step) >= nowMs);
         let remainingMinutes = 0;
         remaining.forEach(step => {
-          const stepStart = parseEventDateTime(evt.date, step.startTime);
-          const stepEnd = parseEventDateTime(evt.date, step.endTime);
+          const stepStart = stepStartMs(evt, step);
+          const stepEnd = stepEndMs(evt, step);
           if (nowMs > stepStart && nowMs < stepEnd) {
             remainingMinutes += Math.max(0, stepEnd - nowMs);
           } else if (nowMs <= stepStart) {
@@ -707,16 +757,16 @@
         if (!evt) return;
         let effectiveNow = runtimeFrozenMs !== null ? runtimeFrozenMs : Date.now() + runtimeOffsetMs;
         if (!runtimeStarted) {
-          const plannedStart = parseEventDateTime(evt.date, evt.startTime);
+          const plannedStart = eventStartMs(evt);
           effectiveNow = plannedStart - 1;
         }
         const activeStepIndex = (evt.steps || []).findIndex(step =>
-          effectiveNow >= parseEventDateTime(evt.date, step.startTime) &&
-          effectiveNow < parseEventDateTime(evt.date, step.endTime)
+          effectiveNow >= stepStartMs(evt, step) &&
+          effectiveNow < stepEndMs(evt, step)
         );
         if (evt.mode === 'REGIE' && activeStepIndex >= 0) {
           const activeStep = evt.steps[activeStepIndex];
-          const remainingMs = parseEventDateTime(evt.date, activeStep.endTime) - effectiveNow;
+          const remainingMs = stepEndMs(evt, activeStep) - effectiveNow;
           const nextStep = evt.steps[activeStepIndex + 1];
           if (remainingMs <= 120000 && remainingMs > 0 && nextStep && runtimeNextChoiceShownFor !== activeStep.id) {
             runtimeNextChoiceShownFor = activeStep.id;
@@ -728,8 +778,8 @@
           for (let i = 0; i < (evt.steps || []).length - 1; i++) {
             const step = evt.steps[i];
             if (evt.mode === 'REGIE' && step.sequence === 'GO' &&
-                effectiveNow >= parseEventDateTime(evt.date, step.endTime) &&
-                effectiveNow < parseEventDateTime(evt.date, evt.steps[i + 1].startTime) + 60000) {
+                effectiveNow >= stepEndMs(evt, step) &&
+                effectiveNow < stepStartMs(evt, evt.steps[i + 1]) + 60000) {
               runtimeHoldStepId = step.id;
               runtimeHoldStartedAt = Date.now();
               break;
@@ -813,7 +863,7 @@
 
           if (info.nextStep) {
             el.nextStepHint.classList.remove('hidden');
-            el.nextStepHint.textContent = `Ensuite : ${info.nextStep.startTime} — ${info.nextStep.title}`;
+            el.nextStepHint.textContent = `Ensuite : ${formatStepStartLabel(evt, info.nextStep)} — ${info.nextStep.title}`;
           } else {
             el.nextStepHint.classList.add('hidden');
           }
@@ -863,7 +913,7 @@
 
             if (info.nextStep) {
               el.posterNextStep.classList.remove('hidden');
-              el.posterNextTime.textContent = info.nextStep.startTime;
+              el.posterNextTime.textContent = formatStepStartLabel(evt, info.nextStep);
               el.posterNextTitle.textContent = info.nextStep.title;
             } else {
               el.posterNextStep.classList.add('hidden');
@@ -989,6 +1039,11 @@
         el.eventDraftStepDuration.value = duration !== null && duration > 0 ? duration : '';
       }
 
+      function updateStepDuration() {
+        const duration = intervalMinutes(el.stepStart.value, el.stepEnd.value);
+        el.stepDuration.value = duration !== null && duration > 0 ? duration : '';
+      }
+
       function renderPendingSteps() {
         if (!pendingEventSteps.length) {
           el.eventDraftSteps.innerHTML = '<p class="text-xs text-slate-500 dark:text-slate-400">Aucune étape ajoutée.</p>';
@@ -999,7 +1054,10 @@
             <span class="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 text-xs font-bold">${index + 1}</span>
             <div class="min-w-0 flex-1">
               <p class="text-sm font-medium text-slate-800 dark:text-slate-100">${escapeHtml(step.title)}</p>
-              <p class="text-xs text-slate-500 dark:text-slate-400">${escapeHtml(step.startTime)} – ${escapeHtml(step.endTime)}</p>
+              <p class="text-xs text-slate-500 dark:text-slate-400">${escapeHtml(formatStepTimeRange({
+                date: el.inputEventDate.value,
+                startTime: el.inputEventStart.value
+              }, step))}</p>
               <p class="text-xs text-slate-500 dark:text-slate-400">${escapeHtml(step.duration)} min • min ${escapeHtml(step.min)} • ${step.locked ? 'verrouillée' : 'flexible'} • ${escapeHtml(step.sequence)}</p>
               ${step.note ? `<p class="text-xs text-slate-500 dark:text-slate-400 truncate">${escapeHtml(step.note)}</p>` : ''}
             </div>
@@ -1130,6 +1188,7 @@
           el.stepMin.value = '0';
           el.stepLocked.checked = false;
           el.stepSequence.value = 'AUTO';
+          updateStepDuration();
         }
         el.stepTitle.focus();
       }
@@ -1145,13 +1204,13 @@
         if (!evt) return;
         const lines = [
           `📅 ${evt.title}`,
-          `🕒 ${formatDateShortFR(evt.date)} de ${evt.startTime} à ${evt.endTime}`,
+          `🕒 ${formatEventSchedule(evt)}`,
           evt.location ? `📍 ${evt.location}` : '',
           '',
           '--- CHRONOGRAMME ---'
         ].filter(Boolean);
         (evt.steps || []).forEach(s => {
-          lines.push(`${s.startTime} – ${s.endTime} : ${s.title}`);
+          lines.push(`${formatStepTimeRange(evt, s)} : ${s.title}`);
           if (s.note) lines.push(`   ${s.note}`);
         });
         const ta = document.createElement('textarea');
@@ -1243,6 +1302,10 @@
       el.eventDraftStepStart.addEventListener('change', updatePendingStepDuration);
       el.eventDraftStepEnd.addEventListener('input', updatePendingStepDuration);
       el.eventDraftStepEnd.addEventListener('change', updatePendingStepDuration);
+      el.stepStart.addEventListener('input', updateStepDuration);
+      el.stepStart.addEventListener('change', updateStepDuration);
+      el.stepEnd.addEventListener('input', updateStepDuration);
+      el.stepEnd.addEventListener('change', updateStepDuration);
       el.inputEventBackgroundImage.addEventListener('change', async (e) => {
         try {
           pendingEventBackgroundImage = await compressEventBackground(e.target.files[0]);
@@ -1338,9 +1401,11 @@
         const evt = getSelectedEvent();
         if (!evt) return;
         const sid = el.stepId.value;
-        const duration = parseInt(el.stepDuration.value, 10);
+        const scheduledDuration = intervalMinutes(el.stepStart.value, el.stepEnd.value);
+        const duration = parseInt(el.stepDuration.value, 10) || scheduledDuration;
         const min = parseInt(el.stepMin.value, 10);
-        if (!duration || duration < 1 || !Number.isFinite(min) || min < 0 || min > duration) {
+        if (scheduledDuration === null || scheduledDuration < 1 || !duration || duration < 1 ||
+            !Number.isFinite(min) || min < 0 || min > duration) {
           showToast('Vérifiez la durée et le minimum de l’étape.');
           return;
         }
@@ -1424,7 +1489,7 @@
           runtimeHoldStepId = null;
           runtimeHoldStartedAt = null;
           if (next) {
-            const nextStart = parseEventDateTime(evt.date, next.startTime);
+            const nextStart = stepStartMs(evt, next);
             if (runtimeFrozenMs !== null) runtimeFrozenMs = nextStart;
             else runtimeOffsetMs = nextStart - Date.now();
           }
@@ -1433,7 +1498,7 @@
           return;
         }
         if (!runtimeStarted) {
-          const plannedStart = parseEventDateTime(evt.date, evt.startTime);
+          const plannedStart = eventStartMs(evt);
           const now = Date.now();
           runtimeOffsetMs = now < plannedStart ? plannedStart - now : 0;
           const lateness = now - plannedStart;
@@ -1491,12 +1556,12 @@
         if (!evt || !evt.steps?.length) return;
         const now = runtimeFrozenMs !== null ? runtimeFrozenMs : Date.now() + runtimeOffsetMs;
         const activeIndex = evt.steps.findIndex(step => {
-          const start = parseEventDateTime(evt.date, step.startTime);
-          const end = parseEventDateTime(evt.date, step.endTime);
+          const start = stepStartMs(evt, step);
+          const end = stepEndMs(evt, step);
           return now >= start && now < end;
         });
         const step = activeIndex >= 0 ? evt.steps[activeIndex] : evt.steps[0];
-        const stepEnd = parseEventDateTime(evt.date, step.endTime);
+        const stepEnd = stepEndMs(evt, step);
         const delta = stepEnd - (runtimeFrozenMs !== null ? runtimeFrozenMs : Date.now() + runtimeOffsetMs);
         if (runtimeFrozenMs !== null) runtimeFrozenMs += delta;
         else runtimeOffsetMs += delta;
@@ -1506,7 +1571,7 @@
         const evt = getSelectedEvent();
         if (!evt) return;
         const nowMs = runtimeFrozenMs !== null ? runtimeFrozenMs : Date.now() + runtimeOffsetMs;
-        const remaining = evt.steps.filter(step => parseEventDateTime(evt.date, step.endTime) >= nowMs);
+        const remaining = evt.steps.filter(step => stepEndMs(evt, step) >= nowMs);
         const delayMs = runtimeCatchupPending?.delayMs || 0;
         const target = remaining.find(step => !step.locked) || remaining[0];
         if (target) {
@@ -1526,7 +1591,7 @@
         const evt = getSelectedEvent();
         if (!evt) return;
         const nowMs = runtimeFrozenMs !== null ? runtimeFrozenMs : Date.now() + runtimeOffsetMs;
-        const plannedEnd = parseEventDateTime(evt.date, evt.endTime);
+        const plannedEnd = eventEndMs(evt);
         if (runtimeCatchupPending?.start) distributeRemainingSteps(evt, nowMs, plannedEnd - nowMs);
         else distributeRemainingSteps(evt, nowMs, plannedEnd - nowMs);
         runtimeCatchupPending = null;
@@ -1537,7 +1602,7 @@
         const evt = getSelectedEvent();
         if (!evt) return;
         const delayMs = runtimeCatchupPending?.delayMs || 0;
-        const endMs = parseEventDateTime(evt.date, evt.endTime);
+        const endMs = eventEndMs(evt);
         const delayedEnd = new Date(endMs + delayMs);
         evt.endTime = formatRuntimeTime(delayedEnd);
         saveState();
