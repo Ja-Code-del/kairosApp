@@ -58,7 +58,7 @@
       color: #0f172a;
     }
 
-    /* 4 Polices Google Fonts */
+    /* Polices de la vue affiche */
     #poster-view[data-poster-font="bd"] .poster-digits {
       font-family: 'Bangers', cursive;
       letter-spacing: 0.06em;
@@ -82,6 +82,15 @@
       font-family: 'Space Grotesk', 'Inter', sans-serif;
       letter-spacing: -0.03em;
     }
+    #poster-view[data-poster-font="michroma"] .poster-digits {
+      font-family: 'Michroma', sans-serif;
+      letter-spacing: 0.04em;
+    }
+    #poster-view[data-poster-font="knewave"] .poster-digits {
+      font-family: 'Knewave', cursive;
+      letter-spacing: 0.02em;
+      text-shadow: 0 5px 0 rgba(0, 0, 0, 0.3), 0 10px 24px rgba(0, 0, 0, 0.35);
+    }
 
     .poster-digits {
       font-size: calc(clamp(3.25rem, 12.5vw, 13.5rem) * var(--poster-font-scale, 1));
@@ -99,13 +108,33 @@
       margin-top: clamp(0.35rem, 0.9vw, 0.85rem);
       font-weight: 600;
     }
-    .poster-separator {
-      font-size: calc(clamp(2.25rem, 7.5vw, 7.5rem) * var(--poster-font-scale, 1));
-      line-height: 0.9;
-      opacity: 0.3;
-      font-weight: 300;
-      transform: translateY(-0.18em);
-      user-select: none;
+    #countdown-grid.is-minutes-only {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      width: 100%;
+      max-width: 40rem;
+      margin-inline: auto;
+    }
+    #poster-countdown-wrap.is-minutes-only {
+      width: min(100%, 68rem);
+      gap: clamp(0.75rem, 4vw, 3rem);
+    }
+    #poster-countdown-wrap {
+      position: relative;
+    }
+    .poster-clock-separators {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+    #poster-countdown-wrap.is-minutes-only #poster-minutes-block,
+    #poster-countdown-wrap.is-minutes-only #poster-sec-block {
+      flex: 1 1 0;
+      min-width: 0;
+    }
+    #poster-countdown-wrap.is-minutes-only .poster-digits {
+      font-size: calc(clamp(3.25rem, 18vw, 16rem) * var(--poster-font-scale, 1));
     }
 
     /* Clignotement / pulsation de la montre quand le temps de conclure est atteint */

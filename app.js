@@ -115,6 +115,7 @@
       let runtimeHoldStartedAt = null;
       let runtimeNextChoiceShownFor = null;
       let runtimeCatchupPending = null;
+      let posterClockContext = null;
 
       function timeToMinutes(time) {
         if (!time || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return null;
@@ -197,6 +198,7 @@
         transitionBannerText: document.getElementById('transition-banner-text'),
         countdownGrid: document.getElementById('countdown-grid'),
         cdDaysCard: document.getElementById('cd-days-card'),
+        cdHoursCard: document.getElementById('cd-hours-card'),
         cdDays: document.getElementById('cd-days'),
         cdHours: document.getElementById('cd-hours'),
         cdMinutes: document.getElementById('cd-minutes'),
@@ -236,13 +238,14 @@
         posterTransitionBanner: document.getElementById('poster-transition-banner'),
         posterTransitionText: document.getElementById('poster-transition-text'),
         posterCountdownWrap: document.getElementById('poster-countdown-wrap'),
+        posterClockSeparators: document.getElementById('poster-clock-separators'),
         posterDaysBlock: document.getElementById('poster-days-block'),
-        posterDaysSep: document.getElementById('poster-days-sep'),
+        posterHoursBlock: document.getElementById('poster-hours-block'),
+        posterMinutesBlock: document.getElementById('poster-minutes-block'),
         posterDays: document.getElementById('poster-days'),
         posterHours: document.getElementById('poster-hours'),
         posterMinutes: document.getElementById('poster-minutes'),
         posterSeconds: document.getElementById('poster-seconds'),
-        posterSecSep: document.getElementById('poster-sec-sep'),
         posterSecBlock: document.getElementById('poster-sec-block'),
         posterFinishedWrap: document.getElementById('poster-finished-wrap'),
         posterNextStep: document.getElementById('poster-next-step'),
@@ -671,11 +674,63 @@
         el.posterInputWarningMsg.value = state.settings.transitionMessage;
 
         el.posterSecBlock.classList.toggle('hidden', !p.showSeconds);
-        el.posterSecSep.classList.toggle('hidden', !p.showSeconds);
+        if (el.posterView.classList.contains('is-active')) {
+          requestAnimationFrame(renderPosterClockSeparators);
+        }
       }
 
       function formatRuntimeTime(date) {
         return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+      }
+
+      function renderPosterClockSeparators() {
+        const canvas = el.posterClockSeparators;
+        const bounds = el.posterCountdownWrap.getBoundingClientRect();
+        if (!bounds.width || !bounds.height) return;
+
+        if (!posterClockContext) {
+          posterClockContext = canvas.getContext('2d');
+          if (!posterClockContext) {
+            console.error('Impossible d’initialiser le canvas de l’horloge.');
+            return;
+          }
+        }
+
+        const pixelRatio = window.devicePixelRatio || 1;
+        const canvasWidth = Math.round(bounds.width * pixelRatio);
+        const canvasHeight = Math.round(bounds.height * pixelRatio);
+        if (canvas.width !== canvasWidth || canvas.height !== canvasHeight) {
+          canvas.width = canvasWidth;
+          canvas.height = canvasHeight;
+        }
+        posterClockContext.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+        posterClockContext.clearRect(0, 0, bounds.width, bounds.height);
+        posterClockContext.textAlign = 'center';
+        posterClockContext.textBaseline = 'middle';
+
+        const parts = [
+          { block: el.posterDaysBlock, digit: el.posterDays },
+          { block: el.posterHoursBlock, digit: el.posterHours },
+          { block: el.posterMinutesBlock, digit: el.posterMinutes },
+          { block: el.posterSecBlock, digit: el.posterSeconds }
+        ].filter(part => !part.block.classList.contains('hidden'));
+
+        for (let index = 1; index < parts.length; index++) {
+          const previous = parts[index - 1].digit.getBoundingClientRect();
+          const current = parts[index].digit.getBoundingClientRect();
+          const digitHeight = Math.max(previous.height, current.height);
+          if (Math.abs(previous.top - current.top) > digitHeight * 0.5) continue;
+
+          const style = getComputedStyle(parts[index - 1].digit);
+          const fontSize = parseFloat(style.fontSize);
+          posterClockContext.font = `${style.fontStyle} ${style.fontWeight} ${fontSize * 0.6}px ${style.fontFamily}`;
+          posterClockContext.fillStyle = style.color;
+          posterClockContext.globalAlpha = 0.45;
+          const x = (previous.right + current.left) / 2 - bounds.left;
+          const y = (previous.top + previous.bottom) / 2 - bounds.top;
+          posterClockContext.fillText(':', x, y);
+        }
+        posterClockContext.globalAlpha = 1;
       }
 
       function distributeRemainingSteps(evt, fromMs, availableMs) {
@@ -850,7 +905,10 @@
             el.countdownGrid.classList.remove('text-rose-500');
             if (el.posterView.classList.contains('is-active')) el.posterCountdownWrap.classList.remove('text-rose-500');
           }
-          el.cdDaysCard.classList.toggle('hidden', days === 0 && info.phase === 'during');
+          const minutesOnly = days === 0 && hours === 0 && !runtimeHoldStepId;
+          el.cdDaysCard.classList.toggle('hidden', days === 0 && (info.phase === 'during' || minutesOnly));
+          el.cdHoursCard.classList.toggle('hidden', minutesOnly);
+          el.countdownGrid.classList.toggle('is-minutes-only', minutesOnly);
 
           // Effet clignotement sur la montre en vue principale
           el.countdownGrid.classList.toggle('is-urgent-blink', shouldBlink);
@@ -885,9 +943,11 @@
             const hStr = String(hours).padStart(2, '0');
             const mStr = String(minutes).padStart(2, '0');
             const sStr = String(seconds).padStart(2, '0');
+            const posterMinutesOnly = days === 0 && hours === 0 && !runtimeHoldStepId;
 
             el.posterDaysBlock.classList.toggle('hidden', days === 0);
-            el.posterDaysSep.classList.toggle('hidden', days === 0);
+            el.posterHoursBlock.classList.toggle('hidden', posterMinutesOnly);
+            el.posterCountdownWrap.classList.toggle('is-minutes-only', posterMinutesOnly);
             el.posterDays.textContent = dStr;
             el.posterHours.textContent = hStr;
 
@@ -918,6 +978,7 @@
             } else {
               el.posterNextStep.classList.add('hidden');
             }
+            renderPosterClockSeparators();
           }
         }
 
@@ -1634,6 +1695,9 @@
         if (!el.posterView.classList.contains('is-active')) return;
         if (e.key === 'Escape') closePosterView();
         else if (e.key === 'h' || e.key === 'H') el.posterControlsPanel.classList.toggle('is-hidden');
+      });
+      window.addEventListener('resize', () => {
+        if (el.posterView.classList.contains('is-active')) renderPosterClockSeparators();
       });
 
       document.addEventListener('visibilitychange', () => {
