@@ -640,6 +640,26 @@
         node.classList.add(`anim-${animType}`);
       }
 
+      function updatePosterDigits(node, value, shouldAnimate, animType) {
+        const characters = [...node.children];
+        const nextDigits = String(value).split('');
+        if (characters.length !== nextDigits.length) {
+          node.replaceChildren(...nextDigits.map(digit => {
+            const character = document.createElement('span');
+            character.className = 'poster-digit-character';
+            character.textContent = digit;
+            return character;
+          }));
+          return;
+        }
+        nextDigits.forEach((digit, index) => {
+          const character = characters[index];
+          if (character.textContent === digit) return;
+          character.textContent = digit;
+          if (shouldAnimate) triggerDigitAnim(character, animType);
+        });
+      }
+
       function applyPosterPrefs() {
         const p = state.settings.poster;
         if (typeof p.fontScale !== 'number') p.fontScale = 100;
@@ -897,8 +917,8 @@
               el.posterPhaseMessage.textContent = 'GO requis — étape en attente';
               el.posterStatusText.textContent = 'En attente';
               el.posterHours.textContent = `-${String(Math.floor(holdSec / 3600)).padStart(2, '0')}`;
-              el.posterMinutes.textContent = String(Math.floor((holdSec % 3600) / 60)).padStart(2, '0');
-              el.posterSeconds.textContent = String(holdSec % 60).padStart(2, '0');
+              updatePosterDigits(el.posterMinutes, String(Math.floor((holdSec % 3600) / 60)).padStart(2, '0'), false, null);
+              updatePosterDigits(el.posterSeconds, String(holdSec % 60).padStart(2, '0'), false, null);
               el.posterCountdownWrap.classList.add('text-rose-500');
             }
           } else {
@@ -953,16 +973,20 @@
 
             const p = state.settings.poster;
             if (lastPosterValues.minutes !== mStr) {
-              el.posterMinutes.textContent = mStr;
-              if (lastPosterValues.minutes !== null && (p.animTarget === 'both' || p.animTarget === 'minutes')) {
-                triggerDigitAnim(el.posterMinutes, p.anim);
-              }
+              updatePosterDigits(
+                el.posterMinutes,
+                mStr,
+                lastPosterValues.minutes !== null && (p.animTarget === 'both' || p.animTarget === 'minutes'),
+                p.anim
+              );
             }
             if (lastPosterValues.seconds !== sStr) {
-              el.posterSeconds.textContent = sStr;
-              if (lastPosterValues.seconds !== null && (p.animTarget === 'both' || p.animTarget === 'seconds')) {
-                triggerDigitAnim(el.posterSeconds, p.anim);
-              }
+              updatePosterDigits(
+                el.posterSeconds,
+                sStr,
+                lastPosterValues.seconds !== null && (p.animTarget === 'both' || p.animTarget === 'seconds'),
+                p.anim
+              );
             }
             lastPosterValues = { minutes: mStr, seconds: sStr };
 

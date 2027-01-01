@@ -100,6 +100,9 @@
       will-change: transform, opacity;
       transition: font-size 0.2s ease, text-shadow 0.3s ease;
     }
+    .poster-digit-character {
+      display: inline-block;
+    }
     .poster-unit-label {
       font-size: clamp(0.7rem, 1.4vw, 1.15rem);
       letter-spacing: 0.2em;
