@@ -3,8 +3,44 @@
 
       const STORAGE_KEY = 'chronoEventMulti_v2';
       const THEME_KEY = 'chronoEventTheme_v1';
+      const THERMAL_COLOR_STOPS = [
+        { remaining: 100, color: [6, 182, 212] },
+        { remaining: 78, color: [59, 130, 246] },
+        { remaining: 52, color: [16, 185, 129] },
+        { remaining: 26, color: [245, 158, 11] },
+        { remaining: 12, color: [249, 115, 22] },
+        { remaining: 0, color: [220, 38, 38] }
+      ];
+      const BUILTIN_BACKGROUNDS = [
+        { value: 'night', label: 'Nuit profonde', previewClass: 'poster-background-night' },
+        { value: 'amber', label: 'Ambre cinéma', previewClass: 'poster-background-amber' },
+        { value: 'emerald', label: 'Émeraude', previewClass: 'poster-background-emerald' },
+        { value: 'light', label: 'Clair minimaliste', previewClass: 'poster-background-light' }
+      ];
+      const BACKGROUND_IMAGE_FILES = ['bg-one.jpg', 'bg-two.jpg'];
+      const BACKGROUND_ASSETS = BACKGROUND_IMAGE_FILES.map(fileName => ({
+        fileName,
+        value: `asset:${fileName}`,
+        legacyValue: fileName.replace(/\.[^.]+$/, ''),
+        url: `assets/background/${encodeURIComponent(fileName)}`
+      }));
 
       // Utilitaires date / heure locale
+      function getThermalColor(remainingPercent) {
+        const remaining = Math.max(0, Math.min(100, remainingPercent));
+        for (let i = 0; i < THERMAL_COLOR_STOPS.length - 1; i++) {
+          const start = THERMAL_COLOR_STOPS[i];
+          const end = THERMAL_COLOR_STOPS[i + 1];
+          if (remaining > start.remaining || remaining < end.remaining) continue;
+          const progress = (start.remaining - remaining) / (start.remaining - end.remaining);
+          const color = start.color.map((channel, index) =>
+            Math.round(channel + (end.color[index] - channel) * progress)
+          );
+          return `rgb(${color.join(', ')})`;
+        }
+        return 'rgb(220, 38, 38)';
+      }
+
       function toDateStr(d) {
         return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
       }
@@ -102,6 +138,7 @@
       }
 
       let state = loadState();
+      const backgroundAssets = BACKGROUND_ASSETS;
       let confirmCallback = null;
       let lastPosterValues = { minutes: null, seconds: null };
       let wakeLockSentinel = null;
@@ -257,7 +294,7 @@
         posterSelectFont: document.getElementById('poster-select-font'),
         posterSelectAnim: document.getElementById('poster-select-anim'),
         posterSelectTarget: document.getElementById('poster-select-target'),
-        posterSelectTheme: document.getElementById('poster-select-theme'),
+        posterBackgroundPicker: document.getElementById('poster-background-picker'),
         posterRangeFontSize: document.getElementById('poster-range-font-size'),
         posterFontSizeValue: document.getElementById('poster-font-size-value'),
         btnFontDec: document.getElementById('btn-font-dec'),
@@ -295,6 +332,7 @@
         inputEventDesc: document.getElementById('input-event-desc'),
         inputEventMode: document.getElementById('input-event-mode'),
         inputEventBackground: document.getElementById('input-event-background'),
+        eventBackgroundPicker: document.getElementById('event-background-picker'),
         inputEventBackgroundImage: document.getElementById('input-event-background-image'),
         eventBackgroundUploadWrap: document.getElementById('event-background-upload-wrap'),
         eventBackgroundPreview: document.getElementById('event-background-preview'),
@@ -660,6 +698,72 @@
         });
       }
 
+      function getBackgroundAsset(value) {
+        return backgroundAssets.find(asset => asset.value === value || asset.legacyValue === value) || null;
+      }
+
+      function normalizedBackgroundValue(value) {
+        return getBackgroundAsset(value)?.value || value;
+      }
+
+      function createBackgroundOption(value, label, previewClass, asset = null) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'poster-background-option';
+        button.dataset.backgroundTheme = value;
+        button.setAttribute('aria-label', label);
+        button.setAttribute('aria-pressed', 'false');
+        button.title = label;
+
+        if (asset) {
+          const image = document.createElement('img');
+          image.className = 'poster-background-preview';
+          image.src = asset.url;
+          image.alt = '';
+          image.draggable = false;
+          button.appendChild(image);
+        } else {
+          const preview = document.createElement('span');
+          preview.className = `poster-background-preview ${previewClass}`;
+          preview.setAttribute('aria-hidden', 'true');
+          if (value === 'custom') {
+            preview.classList.add('poster-background-custom');
+            preview.textContent = '+';
+          }
+          button.appendChild(preview);
+        }
+        return button;
+      }
+
+      function renderBackgroundPicker(container, selectedValue, includeCustomOption = false) {
+        const options = BUILTIN_BACKGROUNDS.map(background =>
+          createBackgroundOption(background.value, background.label, background.previewClass)
+        );
+        backgroundAssets.forEach(asset => {
+          options.push(createBackgroundOption(asset.value, `Arrière-plan ${asset.fileName}`, '', asset));
+        });
+        if (includeCustomOption) {
+          options.push(createBackgroundOption('custom', 'Importer une image', ''));
+        }
+
+        const selected = normalizedBackgroundValue(selectedValue);
+        options.forEach(button => {
+          const isSelected = button.dataset.backgroundTheme === selected;
+          button.classList.toggle('is-selected', isSelected);
+          button.setAttribute('aria-pressed', String(isSelected));
+        });
+        container.replaceChildren(...options);
+      }
+
+      function renderBackgroundPickers() {
+        const event = getSelectedEvent();
+        const selectedEventBackground = event && typeof event.posterBackground === 'string'
+          ? event.posterBackground
+          : state.settings.poster.theme;
+        renderBackgroundPicker(el.posterBackgroundPicker, selectedEventBackground);
+        renderBackgroundPicker(el.eventBackgroundPicker, el.inputEventBackground.value || selectedEventBackground, true);
+      }
+
       function applyPosterPrefs() {
         const p = state.settings.poster;
         if (typeof p.fontScale !== 'number') p.fontScale = 100;
@@ -673,19 +777,33 @@
           el.posterView.style.backgroundImage = `linear-gradient(rgba(2, 6, 23, 0.52), rgba(2, 6, 23, 0.52)), url("${eventBackground.dataUrl}")`;
           el.posterView.style.backgroundSize = 'cover';
           el.posterView.style.backgroundPosition = 'center';
+          el.posterView.style.backgroundRepeat = 'no-repeat';
         } else {
           const preset = typeof eventBackground === 'string' ? eventBackground : p.theme;
-          el.posterView.setAttribute('data-poster-theme', preset);
-          el.posterView.style.backgroundImage = '';
-          el.posterView.style.backgroundSize = '';
-          el.posterView.style.backgroundPosition = '';
+          const asset = getBackgroundAsset(preset);
+          if (asset) {
+            el.posterView.setAttribute('data-poster-theme', 'night');
+            el.posterView.style.backgroundImage = `linear-gradient(rgba(2, 6, 23, 0.52), rgba(2, 6, 23, 0.52)), url("${asset.url}")`;
+            el.posterView.style.backgroundSize = 'cover';
+            el.posterView.style.backgroundPosition = 'center';
+            el.posterView.style.backgroundRepeat = 'no-repeat';
+          } else {
+            el.posterView.setAttribute('data-poster-theme', preset);
+            el.posterView.style.backgroundImage = '';
+            el.posterView.style.backgroundSize = '';
+            el.posterView.style.backgroundPosition = '';
+            el.posterView.style.backgroundRepeat = '';
+          }
         }
         el.posterView.style.setProperty('--poster-font-scale', String(p.fontScale / 100));
 
         el.posterSelectFont.value = p.font;
         el.posterSelectAnim.value = p.anim;
         el.posterSelectTarget.value = p.animTarget;
-        el.posterSelectTheme.value = typeof eventBackground === 'string' ? eventBackground : p.theme;
+        renderBackgroundPicker(
+          el.posterBackgroundPicker,
+          typeof eventBackground === 'string' ? eventBackground : p.theme
+        );
         el.posterRangeFontSize.value = String(p.fontScale);
         el.posterFontSizeValue.textContent = `${p.fontScale}%`;
         el.posterToggleSeconds.checked = p.showSeconds;
@@ -954,6 +1072,14 @@
             el.posterStatusDot.className = `w-2 h-2 rounded-full ${info.phase === 'during' ? (info.isWarning ? 'bg-amber-400 animate-ping' : 'bg-emerald-400 animate-pulse') : 'bg-indigo-400 animate-pulse-soft'}`;
             el.posterTransitionBanner.classList.toggle('hidden', !info.isWarning);
             el.posterTransitionText.textContent = state.settings.transitionMessage;
+            const transitionSecondsRemaining = Math.max(0, Math.ceil(info.remainingMs / 1000));
+            el.posterTransitionBanner.dataset.urgency = transitionSecondsRemaining <= 30
+              ? 'red'
+              : transitionSecondsRemaining <= 60 ? 'mustard' : 'green';
+            el.posterTransitionBanner.classList.toggle(
+              'is-frantic',
+              shouldBlink && info.isWarning && transitionSecondsRemaining <= 30
+            );
 
             el.posterCountdownWrap.classList.remove('hidden');
             el.posterFinishedWrap.classList.add('hidden');
@@ -992,6 +1118,7 @@
 
             el.posterProgressBar.style.width = `${pct}%`;
             el.posterThermalBar.style.width = `${pct}%`;
+            el.posterThermalBar.style.backgroundColor = getThermalColor(100 - pct);
             el.posterThermalBar.style.boxShadow = info.isWarning ? '0 0 22px rgba(239, 68, 68, 0.9)' : 'none';
             el.posterThermalPercent.textContent = `${pct}%`;
 
@@ -1021,6 +1148,7 @@
           el.posterNextStep.classList.add('hidden');
           el.posterProgressBar.style.width = '100%';
           el.posterThermalBar.style.width = '100%';
+          el.posterThermalBar.style.backgroundColor = getThermalColor(0);
           el.posterThermalPercent.textContent = '100%';
         }
         if (runtimeStarted && el.posterView.classList.contains('is-active') && evt.mode === 'REGIE') {
@@ -1039,6 +1167,12 @@
       function updateEventBackgroundControls() {
         const custom = el.inputEventBackground.value === 'custom';
         el.eventBackgroundUploadWrap.classList.toggle('hidden', !custom);
+        const selected = normalizedBackgroundValue(el.inputEventBackground.value);
+        el.eventBackgroundPicker.querySelectorAll('[data-background-theme]').forEach(button => {
+          const isSelected = normalizedBackgroundValue(button.dataset.backgroundTheme) === selected;
+          button.classList.toggle('is-selected', isSelected);
+          button.setAttribute('aria-pressed', String(isSelected));
+        });
         if (!custom) {
           el.eventBackgroundPreview.classList.add('hidden');
           el.eventBackgroundPreview.style.backgroundImage = '';
@@ -1231,6 +1365,7 @@
           pendingEventBackgroundImage = null;
           pendingEventSteps = [];
         }
+        renderBackgroundPicker(el.eventBackgroundPicker, el.inputEventBackground.value, true);
         resetPendingStepForm();
         renderPendingSteps();
         el.inputEventBackgroundImage.value = '';
@@ -1377,7 +1512,16 @@
       el.btnCloseModal.addEventListener('click', closeEventModal);
       el.btnCancelModal.addEventListener('click', closeEventModal);
       el.eventModal.addEventListener('click', (e) => { if (e.target === el.eventModal) closeEventModal(); });
-      el.inputEventBackground.addEventListener('change', updateEventBackgroundControls);
+      el.eventBackgroundPicker.addEventListener('click', (e) => {
+        const button = e.target.closest('[data-background-theme]');
+        if (!button) return;
+        el.inputEventBackground.value = button.dataset.backgroundTheme;
+        if (el.inputEventBackground.value !== 'custom') {
+          pendingEventBackgroundImage = null;
+          el.inputEventBackgroundImage.value = '';
+        }
+        updateEventBackgroundControls();
+      });
       el.inputEventStart.addEventListener('input', () => {
         updateEventEndFromPendingSteps();
         updateEventDurationDisplay();
@@ -1706,7 +1850,16 @@
       el.posterSelectFont.addEventListener('change', (e) => { state.settings.poster.font = e.target.value; saveState(); applyPosterPrefs(); });
       el.posterSelectAnim.addEventListener('change', (e) => { state.settings.poster.anim = e.target.value; saveState(); });
       el.posterSelectTarget.addEventListener('change', (e) => { state.settings.poster.animTarget = e.target.value; saveState(); });
-      el.posterSelectTheme.addEventListener('change', (e) => { state.settings.poster.theme = e.target.value; saveState(); applyPosterPrefs(); });
+      el.posterBackgroundPicker.addEventListener('click', (e) => {
+        const button = e.target.closest('[data-background-theme]');
+        if (!button) return;
+        const theme = button.dataset.backgroundTheme;
+        state.settings.poster.theme = theme;
+        const evt = getSelectedEvent();
+        if (evt) evt.posterBackground = theme;
+        saveState();
+        applyPosterPrefs();
+      });
       el.posterRangeFontSize.addEventListener('input', (e) => { state.settings.poster.fontScale = parseInt(e.target.value, 10) || 100; saveState(); applyPosterPrefs(); });
       el.btnFontDec.addEventListener('click', () => { state.settings.poster.fontScale = Math.max(60, (state.settings.poster.fontScale || 100) - 10); saveState(); applyPosterPrefs(); });
       el.btnFontInc.addEventListener('click', () => { state.settings.poster.fontScale = Math.min(200, (state.settings.poster.fontScale || 100) + 10); saveState(); applyPosterPrefs(); });
@@ -1756,6 +1909,7 @@
 
       // Démarrage
       initTheme();
+      renderBackgroundPickers();
       renderAll();
       setInterval(() => {
         tick();

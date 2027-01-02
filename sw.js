@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'kairos-v3';
+const CACHE_VERSION = 'kairos-v5';
 const APP_SHELL = [
   './',
   './index.html',
@@ -9,6 +9,8 @@ const APP_SHELL = [
   './manifest.webmanifest',
   './vendor/tailwindcss.js',
   './assets/icons/kairos.svg',
+  './assets/background/bg-one.jpg',
+  './assets/background/bg-two.jpg',
   './assets/fonts/bangers-400.ttf',
   './assets/fonts/cormorant-garamond-600.ttf',
   './assets/fonts/cormorant-garamond-700.ttf',

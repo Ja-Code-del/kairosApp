@@ -285,7 +285,7 @@
     <!-- Centre : Décompte géant -->
     <div class="w-full flex-1 flex flex-col items-center justify-center gap-6 px-2">
       <!-- Bandeau de transition dans la vue Affiche -->
-      <div id="poster-transition-banner" class="hidden max-w-4xl px-6 py-3 rounded-2xl bg-amber-500/20 border border-amber-400/60 text-amber-200 text-sm sm:text-xl font-bold text-center tracking-wide animate-warning-glow">
+      <div id="poster-transition-banner" class="poster-transition-banner hidden" data-urgency="green">
         <span id="poster-transition-text">La prochaine étape va bientôt commencer, merci de conclure</span>
       </div>
 
@@ -318,7 +318,7 @@
       <!-- Barre de progression thermique directement sous le décompte (froid -> chaud) -->
       <div class="w-full max-w-3xl px-2 pt-2 space-y-1.5">
         <div class="w-full h-3 sm:h-4 rounded-full poster-thermal-track overflow-hidden p-0.5">
-          <div id="poster-thermal-bar" class="h-full rounded-full thermal-progress-fill" style="width: 0%"></div>
+          <div id="poster-thermal-bar" class="h-full rounded-full poster-thermal-fill" style="width: 0%"></div>
         </div>
         <div class="flex items-center justify-between text-[11px] font-semibold uppercase tracking-widest opacity-60">
           <span>Début</span>
@@ -431,13 +431,8 @@
       </div>
 
       <div class="space-y-1">
-        <label for="poster-select-theme" class="block text-slate-300 font-medium">Thème écran externe</label>
-        <select id="poster-select-theme" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-800 border border-white/10 text-white text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500">
-          <option value="night">Nuit profonde</option>
-          <option value="amber">Ambre cinéma</option>
-          <option value="emerald">Émeraude</option>
-          <option value="light">Clair minimaliste</option>
-        </select>
+        <span class="block text-slate-300 font-medium">Fond de la Vue Affiche</span>
+        <div id="poster-background-picker" class="background-picker-grid grid grid-cols-3 gap-2" role="group" aria-label="Fond de la Vue Affiche"></div>
       </div>
 
       <!-- Taille de la police du décompte -->
@@ -530,16 +525,11 @@
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label for="input-event-background" class="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Fond de la vue affiche</label>
-            <select id="input-event-background" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-850 border border-slate-300 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
-              <option value="night">Nuit</option>
-              <option value="amber">Ambre</option>
-              <option value="emerald">Émeraude</option>
-              <option value="light">Clair</option>
-              <option value="custom">Image personnalisée</option>
-            </select>
+            <span class="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Fond de la vue affiche</span>
+            <input id="input-event-background" type="hidden" value="night" />
+            <div id="event-background-picker" class="background-picker-grid grid grid-cols-3 gap-2" role="group" aria-label="Fond de la vue affiche"></div>
           </div>
-          <div id="event-background-upload-wrap">
+          <div id="event-background-upload-wrap" class="hidden">
             <label for="input-event-background-image" class="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Image</label>
             <input id="input-event-background-image" type="file" accept="image/*" class="w-full text-xs text-slate-500 file:mr-3 file:rounded-lg file:border-0 file:bg-indigo-50 file:px-3 file:py-2 file:text-indigo-700 dark:file:bg-indigo-950 dark:file:text-indigo-300" />
           </div>
